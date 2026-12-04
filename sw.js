@@ -1,5 +1,5 @@
 // Offline cache for the app shell. Bump VERSION when files change.
-const VERSION = "driftpad-v4";
+const VERSION = "driftpad-v5";
 const FILES = [
   "./", "index.html", "manifest.webmanifest", "css/app.css",
   "js/main.js", "js/home.js", "js/editor.js", "js/geom.js", "js/pdfm.js", "js/db.js", "js/ui.js", "js/share.js", "js/mathx.js",

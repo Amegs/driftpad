@@ -366,15 +366,19 @@ function drawItem(c, it, adapt, lightUnder, alpha = 1, scale = 1) {
     const theme = graphTheme(adapt), maxK = 4096 / Math.max(it.w, it.h);
     const k = Math.min(maxK, Math.max(0.25, Math.pow(2, Math.round(Math.log2(Math.max(scale, 0.01))))));
     const key = (it._v || 0) + "|" + S.mathVer + "|" + k + "|" + theme.bg;
-    if (!it._gc || it._gc.key !== key) {
+    if (scale > maxK * 1.05) {
+      // zoomed in further than a cached picture can hold: draw the graph straight onto the page
+      c.save(); c.beginPath(); roundRectPath(c, 0, 0, it.w, it.h, 14); c.clip();
+      try { MX.drawGraph(c, it, S.mathScope, it.w, it.h, scale, theme); } catch (e) { console.warn(e); }
+      c.restore();
+    } else if (!it._gc || it._gc.key !== key) {
       const gcv = (it._gc && it._gc.canvas) || document.createElement("canvas");
       gcv.width = Math.max(1, Math.round(it.w * k)); gcv.height = Math.max(1, Math.round(it.h * k));
       const g2 = gcv.getContext("2d"); g2.setTransform(k, 0, 0, k, 0, 0);
       try { MX.drawGraph(g2, it, S.mathScope, it.w, it.h, k, theme); } catch (e) { console.warn(e); }
       it._gc = { key, canvas: gcv };
     }
-    c.save(); c.beginPath(); roundRectPath(c, 0, 0, it.w, it.h, 14); c.clip();
-    c.drawImage(it._gc.canvas, 0, 0, it.w, it.h); c.restore();
+    if (scale <= maxK * 1.05) { c.save(); c.beginPath(); roundRectPath(c, 0, 0, it.w, it.h, 14); c.clip(); c.drawImage(it._gc.canvas, 0, 0, it.w, it.h); c.restore(); }
     c.beginPath(); roundRectPath(c, 0, 0, it.w, it.h, 14); c.lineWidth = Math.max(0.6, 1.2 * DPR / Math.max(scale, 0.01)); c.strokeStyle = theme.frame; c.stroke();
     if (graphEd && graphEd.it === it) { c.lineWidth = 2.5 * DPR / Math.max(scale, 0.01); c.strokeStyle = "#3A4EF0"; c.stroke(); }
     c.globalAlpha = 1; return;
@@ -1030,13 +1034,38 @@ function tapAt(sx, sy) {
 }
 
 // two-finger pan / zoom / rotate
+function graphAtScreen(x, y) { const w = s2w(x, y); let hit = null; for (const it of S.list) if (it.t === "gr" && editable(it) && G.hitItem(it, w.x, w.y, 0, measure, pathFor)) hit = it; return hit; }
 function startGesture() {
   const [a, b] = [...touches.values()];
   const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  const gA = graphAtScreen(a.x, a.y);
+  if (gA && gA === graphAtScreen(b.x, b.y)) {
+    const it = gA, mw = s2w(m.x, m.y), ml = G.toLocal(it, mw.x, mw.y);
+    gesture = { graph: it, d0: Math.max(Math.hypot(a.x - b.x, a.y - b.y), 1), m0: m, ml0: ml, v0: Object.assign({}, it.view), v30: Object.assign({}, it.view3 || MX.defaultView3()), samples: [] };
+    if (!lsGet("dp2:graphPinchTip", false)) { lsSet("dp2:graphPinchTip", true); toast("Pinching on a graph zooms the graph. Pinch outside it to zoom the page.", 4000); }
+    return;
+  }
   gesture = { cam0: Object.assign({}, S.cam), d0: Math.max(Math.hypot(a.x - b.x, a.y - b.y), 1), ang0: Math.atan2(b.y - a.y, b.x - a.x), w0: s2w(m.x, m.y), samples: [{ x: m.x, y: m.y, t: performance.now() }] };
+}
+function updateGraphGesture(g, a, b) {
+  const it = g.graph, d = Math.max(Math.hypot(a.x - b.x, a.y - b.y), 1), f = g.d0 / d, m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  if (MX.is3D(it)) {
+    it.view3 = Object.assign({}, g.v30, { r: G.clamp(g.v30.r * f, 0.05, 1e6), az: g.v30.az - (m.x - g.m0.x) * 0.01, el: G.clamp(g.v30.el + (m.y - g.m0.y) * 0.008, 0.05, 1.5) });
+  } else {
+    const v0 = g.v0, fx = g.ml0.x / it.w, fy = 1 - g.ml0.y / it.h;
+    const cx = v0.xmin + (v0.xmax - v0.xmin) * fx, cy = v0.ymin + (v0.ymax - v0.ymin) * fy;
+    const w2 = (v0.xmax - v0.xmin) * f, h2 = (v0.ymax - v0.ymin) * f;
+    // keep the point under the fingers under the fingers, and follow two-finger panning
+    const mw = s2w(m.x, m.y), ml = G.toLocal(it, mw.x, mw.y);
+    const nx = ml.x / it.w, ny = 1 - ml.y / it.h;
+    const xmin = cx - nx * w2, ymin = cy - ny * h2;
+    if (w2 > 1e-9 && w2 < 1e9) it.view = { xmin, xmax: xmin + w2, ymin, ymax: ymin + h2 };
+  }
+  it._v = (it._v || 0) + 1; invalidate();
 }
 function updateGesture() {
   const [a, b] = [...touches.values()], g = gesture;
+  if (g.graph) { updateGraphGesture(g, a, b); return; }
   const d = Math.max(Math.hypot(a.x - b.x, a.y - b.y), 1), ang = Math.atan2(b.y - a.y, b.x - a.x), m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
   const z = G.clamp(g.cam0.z * d / g.d0, S.mode === "doc" ? DOC_ZMIN : ZMIN, ZMAX);
   let r = g.cam0.r;
@@ -1131,6 +1160,7 @@ function onUp(e, cancelled) {
   if (rulerG && rulerG.pts.has(e.pointerId)) { rulerTouchUp(e); return; }
   if (e.pointerType === "touch" && touches.has(e.pointerId)) {
     touches.delete(e.pointerId);
+    if (gesture && gesture.graph && touches.size < 2) { gesture = null; scheduleGraphSave(); if (graphEd) renderGraphPanel(); }
     if (gesture && touches.size < 2) {
       const v = velocity(gesture.samples); gesture = null;
       if (touches.size === 0) startInertia(v);
@@ -1603,6 +1633,7 @@ function updateToolButtons() {
     b.setAttribute("aria-pressed", String(b.dataset.tool === prefs.tool));
     const d = b.querySelector(".tdot"); if (d) d.style.background = prefs.color[b.dataset.tool];
   });
+  updateQuick();
   const more = $("#eMoreBtn");
   if (more) {
     const mt = MORE_TOOLS.find(x => x[0] === prefs.tool);
@@ -1618,9 +1649,29 @@ function placeHud() {
   const below = y + ($("#eOpts").hidden || !$("#eOpts").childElementCount ? 0 : 54);
   $("#eOpts").style.top = y + "px"; $("#ePages").style.top = below + "px"; $("#graphPanel").style.top = below + "px";
 }
+// Quick switch: Apple doesn't let web apps see the Pencil's double-tap, so this button does its job
+let prevTool = null;
+const QUICK = [["eraser", "Eraser"], ["hl", "Highlighter"], ["lasso", "Select"], ["last", "Previous tool"]];
+const toolIcon = t => (t === "shape" ? "shapes" : t);
+function quickNext() {
+  const target = prefs.quick || "eraser";
+  if (target === "last") return prevTool && prevTool !== prefs.tool ? prevTool : "pen";
+  return prefs.tool === target ? (prevTool && prevTool !== target ? prevTool : "pen") : target;
+}
+function updateQuick() {
+  const b = $("#eQuick"); if (!b) return;
+  b.hidden = prefs.quickOn === false;
+  const next = quickNext(), label = (TOOLS.concat(MORE_TOOLS).find(x => x[0] === next) || [0, next])[1];
+  b.innerHTML = icon(toolIcon(next)); b.title = `Switch to ${label} (press and hold for options)`; b.setAttribute("aria-label", `Switch to ${label}`);
+}
+function quickMenu() {
+  menu($("#eQuick"), QUICK.map(([v, label]) => ({ label: ((prefs.quick || "eraser") === v ? "✓ " : "") + "Switches to " + label.toLowerCase(), icon: v === "last" ? "undo" : toolIcon(v), action: () => { prefs.quick = v; savePrefs(); updateQuick(); } }))
+    .concat(["sep", { label: "Hide this button", icon: "eyeoff", action: () => { prefs.quickOn = false; savePrefs(); updateQuick(); toast("Turn it back on in ••• → Quick switch button"); } }]));
+}
 function setTool(t, keepSel) {
   commitText(); if (mathEd && t !== "math") closeMath(); closeMoreTools();
   if (prefs.tool === t && !keepSel) return;
+  if (prefs.tool !== t) prevTool = prefs.tool;
   prefs.tool = t; prefs.optsHidden = false; savePrefs();
   if (t !== "lasso" && !keepSel) S.sel.clear();
   updateToolButtons(); renderOptions(); invalidate();
@@ -1935,6 +1986,8 @@ function openSettings(anchor) {
   pop.append(sec("One finger", segmented("setFinger", [["auto", "Auto"], ["draw", "Draws"], ["pan", "Scrolls"]], prefs.finger, v => { prefs.finger = v; savePrefs(); fingerHelp(); }).node, help));
   const mk = S.mode === "doc" ? "doc" : "canvas";
   pop.append(sec("Rotate with two fingers", segmented("setRot", [["on", "On"], ["off", "Off"]], prefs.rotate[mk] ? "on" : "off", v => { prefs.rotate[mk] = v === "on"; savePrefs(); if (v === "off" && S.cam.r) animateCam(Object.assign({}, S.cam, { r: 0 })); }).node));
+  pop.append(sec("Quick switch button", segmented("setQuick", [["on", "On"], ["off", "Off"]], prefs.quickOn === false ? "off" : "on", v => { prefs.quickOn = v === "on"; savePrefs(); updateQuick(); }).node,
+    el("p", { class: "help", text: "Apple doesn't let web apps use the Pencil's double-tap, so this round button does the same job: tap it to jump to the eraser and back. Press and hold it to choose a different tool." })));
   pop.append(sec("Hold to snap shapes", segmented("setSnap", [["on", "On"], ["off", "Off"]], prefs.snap ? "on" : "off", v => { prefs.snap = v === "on"; savePrefs(); renderOptions(); }).node));
   const acts = el("div", { class: "pop-actions" });
   acts.append(el("button", { class: "btn", onclick: () => { closePopovers(); openExport(); }, html: icon("share") + "<span>Export & share…</span>" }),
@@ -2462,6 +2515,11 @@ function bindOnce() {
   $("#eLayers").addEventListener("pointerdown", e => e.stopPropagation());
   $("#eLayersBtn").addEventListener("click", e => { e.stopPropagation(); toggleLayersPanel(e.currentTarget); });
   $("#eShare").addEventListener("click", () => openExport());
+  { const q = $("#eQuick"); let lp = 0;
+    q.addEventListener("pointerdown", e => { e.stopPropagation(); lp = setTimeout(() => { lp = -1; quickMenu(); }, 480); });
+    q.addEventListener("pointerup", () => { if (lp > 0) { clearTimeout(lp); lp = 0; setTool(quickNext()); } else lp = 0; });
+    q.addEventListener("pointercancel", () => { clearTimeout(lp); lp = 0; });
+    q.addEventListener("contextmenu", e => { e.preventDefault(); clearTimeout(lp); lp = -1; quickMenu(); }); }
   $("#eMoreTools").addEventListener("pointerdown", e => e.stopPropagation());
   $("#graphPanel").addEventListener("pointerdown", e => e.stopPropagation());
   $("#mathCard").addEventListener("pointerdown", e => e.stopPropagation());

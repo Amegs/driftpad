@@ -364,3 +364,11 @@ body.editing { overflow: hidden; position: fixed; inset: 0; }
 .help-text a { color: var(--accent); }
 .btn.small.primary { background: var(--invert-bg); color: var(--invert-fg); padding: 0 14px; }
 .btn.small.primary:hover { background: var(--invert-bg); opacity: .88; }
+
+/* quick switch: stands in for Apple Pencil double-tap */
+.qswitch { position: absolute; z-index: 9; left: max(12px, env(safe-area-inset-left)); bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+  width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; padding: 0; color: var(--fg); -webkit-touch-callout: none; user-select: none; transition: transform .12s; }
+.qswitch:active { transform: scale(.92); }
+.qswitch svg.i { width: 24px; height: 24px; }
+.qswitch:not([hidden]) ~ .pageind { left: calc(max(12px, env(safe-area-inset-left)) + 62px); }
+#editor.inking .qswitch { opacity: .22; transition: opacity .35s ease; }
