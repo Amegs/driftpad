@@ -224,6 +224,72 @@ function stepVerdict(prev, a, scope) {
   return ok;
 }
 
+// ---------- "why is this step wrong?" hints (offline) ----------
+const nice = x => fmtNum(Math.abs(x - Math.round(x)) < 1e-9 ? Math.round(x) : x).replace(/ ≈.*$/, "");
+function topTerms(expr) { // split a sum into signed terms
+  const out = []; let depth = 0, cur = "", sign = "+";
+  const s = expr.trim();
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if ("([{".includes(c)) depth++; else if (")]}".includes(c)) depth--;
+    if (depth === 0 && (c === "+" || c === "-") && i > 0 && !/[*/^(eE]$/.test(s.slice(0, i).trim().slice(-1))) { if (cur.trim()) out.push([sign, cur.trim()]); sign = c; cur = ""; continue; }
+    cur += c;
+  }
+  if (cur.trim()) out.push([sign, cur.trim()]);
+  return out;
+}
+function exprHint(a, b, scope) {
+  const vars = new Set([...freeSymbols(a, scope), ...freeSymbols(b, scope)]);
+  const ca = M().parse(a).compile(), cb = M().parse(b).compile();
+  const pts = samples(vars, 6), va = [], vb = [];
+  for (const p of pts) { const x = evalAt(ca, scope, p), y = evalAt(cb, scope, p); if (isFinite(x) && isFinite(y)) { va.push(x); vb.push(y); } }
+  if (va.length < 3) return "";
+  const same = arr => arr.every(v => Math.abs(v - arr[0]) < 1e-7 * (1 + Math.abs(arr[0])));
+  const diff = vb.map((y, i) => y - va[i]), ratio = vb.map((y, i) => Math.abs(va[i]) > 1e-12 ? y / va[i] : NaN);
+  if (same(ratio) && Math.abs(ratio[0] + 1) < 1e-7) return "The sign of the whole expression flipped.";
+  // one term with the wrong sign: b = a − 2·term
+  for (const [sg, t] of topTerms(a)) {
+    try {
+      const ct = M().parse(t).compile(); let ok = true;
+      pts.forEach((p, i) => { if (i >= va.length) return; const tv = evalAt(ct, scope, p) * (sg === "-" ? -1 : 1); if (!(Math.abs(vb[i] - (va[i] - 2 * tv)) < 1e-7 * (1 + Math.abs(va[i])))) ok = false; });
+      if (ok) return `Sign slip: the term ${pretty((sg === "-" ? "−" : "") + t)} changed sign.`;
+    } catch (_) {}
+  }
+  if (same(diff)) return `Off by a constant: this line is ${diff[0] > 0 ? "larger" : "smaller"} by ${nice(Math.abs(diff[0]))} everywhere. Check the constant terms.`;
+  if (same(ratio) && isFinite(ratio[0])) return `Off by a factor of ${nice(ratio[0])}. Check what you multiplied or divided by.`;
+  const v = [...vars][0];
+  if (v && vars.size === 1) { const p = new Map([[v, 2]]); const x = evalAt(ca, scope, p), y = evalAt(cb, scope, p); if (isFinite(x) && isFinite(y)) return `Not equal: at ${v} = 2 the line above is ${nice(x)} but this line is ${nice(y)}.`; }
+  return "These two lines don't give the same values.";
+}
+function eqHint(prev, cur, scope) {
+  const vars = [...new Set([...freeSymbols(prev.lhs, scope), ...freeSymbols(prev.rhs, scope), ...freeSymbols(cur.lhs, scope), ...freeSymbols(cur.rhs, scope)])];
+  if (vars.length !== 1) return "";
+  const v = vars[0];
+  const r1 = realRoots(compileF(`(${prev.lhs})-(${prev.rhs})`, v, scope)), r2 = realRoots(compileF(`(${cur.lhs})-(${cur.rhs})`, v, scope));
+  const list = rs => rs.length ? rs.map(r => `${v} = ${nice(r)}`).join(", ") : "no real solution";
+  if (!r1.length) return "The line above has no real solution, so this step can't match it.";
+  // a term moved across the = without changing its sign
+  const same = (x, y) => x.length === y.length && x.length && x.every((r, i) => Math.abs(r - y[i]) < 1e-7 * (1 + Math.abs(r)));
+  for (const [side, other, flip] of [[prev.lhs, prev.rhs, false], [prev.rhs, prev.lhs, true]]) {
+    for (const [sg, t] of topTerms(side)) {
+      const st = (sg === "-" ? "-" : "+") + "(" + t + ")";
+      const L = flip ? `(${other}) - ${st}` : `(${side}) - ${st}`, R = flip ? `(${side}) + ${st}` : `(${other}) + ${st}`;
+      try {
+        const wrong = realRoots(compileF(`(${flip ? R : L})-(${flip ? L : R})`, v, scope));
+        if (same(wrong, r2)) return `Sign slip: when ${pretty((sg === "-" ? "−" : "") + t)} moves to the other side of the =, its sign should flip. The line above gives ${list(r1)}.`;
+      } catch (_) {}
+    }
+  }
+  if (r1.length === r2.length && r2.length) {
+    if (r2.every((r, i) => Math.abs(r + r1[r1.length - 1 - i]) < 1e-7 * (1 + Math.abs(r)))) return `Sign slip: this line gives ${list(r2)} but the line above gives ${list(r1)}. Check the sign when a term moves across the =.`;
+    const k = r1.map((r, i) => Math.abs(r) > 1e-12 ? r2[i] / r : NaN);
+    if (k.every(x => isFinite(x) && Math.abs(x - k[0]) < 1e-7 * (1 + Math.abs(k[0]))) && Math.abs(k[0] - 1) > 1e-9) return `Off by a factor of ${nice(k[0])}: this line gives ${list(r2)}, the line above gives ${list(r1)}. Did you multiply or divide only one side?`;
+  }
+  if (r2.length < r1.length) return `You lost a solution: the line above gives ${list(r1)}, this line only ${list(r2)}. Dividing by something containing ${v}, or taking a square root without ±, drops solutions.`;
+  if (r2.length > r1.length) return `This line gains a solution: ${list(r2)} instead of ${list(r1)}. Squaring both sides can add extra answers.`;
+  return `The line above gives ${list(r1)}, this line gives ${list(r2)}.`;
+}
+
 // ---------- evaluating a block ----------
 // Each line → { kind, show, cls } where cls is "val" | "ok" | "bad" | "err" | "note" | ""
 export function analyze(line) {
@@ -270,7 +336,7 @@ export function evalBlock(lines, scope, opts = {}) {
           if (stepOfPrev || free.size) {
             // "x = 4" under "2x + 3 = 11" is a step, "y = 2x + 1" is a relation to graph
             a.kind = "eq";
-            if (prev && opts.check !== false && (prev.kind === "eq")) { const ok = stepVerdict(prev, a, scope); r = ok === null ? { show: "", cls: "" } : { show: ok ? "✓" : "✗ doesn't follow from the line above", cls: ok ? "ok" : "bad" }; }
+            if (prev && opts.check !== false && (prev.kind === "eq")) { const ok = stepVerdict(prev, a, scope); r = ok === null ? { show: "", cls: "" } : { show: ok ? "✓" : "✗ doesn't follow from the line above", cls: ok ? "ok" : "bad", hint: ok ? "" : eqHint(prev, a, scope) }; }
             else r = free.size ? { show: "graphable", cls: "note" } : r;
             eqLines.push(a); prev = a; break;
           }
@@ -298,7 +364,7 @@ export function evalBlock(lines, scope, opts = {}) {
           if (!free.size) { const L = m.evaluate(a.lhs, scope), R = m.evaluate(a.rhs, scope); const ok = m.equal ? m.deepEqual(m.round(L, 9), m.round(R, 9)) : L === R; r = { show: ok ? "✓" : "✗ not equal", cls: ok ? "ok" : "bad" }; }
           else if (prev && prev.kind === "eq" && opts.check !== false) {
             const ok = stepVerdict(prev, a, scope);
-            r = ok === null ? solveLine(a, null, scope) : { show: ok ? "✓" : "✗ doesn't follow from the line above", cls: ok ? "ok" : "bad" };
+            r = ok === null ? solveLine(a, null, scope) : { show: ok ? "✓" : "✗ doesn't follow from the line above", cls: ok ? "ok" : "bad", hint: ok ? "" : eqHint(prev, a, scope) };
           } else if (free.size === 1) r = solveLine(a, null, scope);
           else r = { show: "graphable", cls: "note" };
           eqLines.push(a); prev = a; break;
@@ -311,14 +377,14 @@ export function evalBlock(lines, scope, opts = {}) {
         }
         case "cont": {
           const base = prev ? (prev.kind === "eq" ? prev.rhs : prev.expr) : null;
-          if (base != null && opts.check !== false) { const ok = sameExpr(base, a.expr, scope); r = ok === null ? { show: "", cls: "" } : { show: ok ? "✓" : "✗ not equal to the line above", cls: ok ? "ok" : "bad" }; }
+          if (base != null && opts.check !== false) { const ok = sameExpr(base, a.expr, scope); r = ok === null ? { show: "", cls: "" } : { show: ok ? "✓" : "✗ not equal to the line above", cls: ok ? "ok" : "bad", hint: ok ? "" : exprHint(base, a.expr, scope) }; }
           else { const v = m.evaluate(a.expr, scope); r = { show: fmt(v), cls: "val" }; }
           prev = { kind: "expr", expr: a.expr }; break;
         }
         case "expr": {
           const free = freeSymbols(a.expr, scope);
           if (free.size) {
-            if (prev && prev.kind === "expr" && opts.check !== false) { const ok = sameExpr(prev.expr, a.expr, scope); r = ok === null ? { show: "", cls: "" } : { show: ok ? "✓" : "✗ not equal to the line above", cls: ok ? "ok" : "bad" }; }
+            if (prev && prev.kind === "expr" && opts.check !== false) { const ok = sameExpr(prev.expr, a.expr, scope); r = ok === null ? { show: "", cls: "" } : { show: ok ? "✓" : "✗ not equal to the line above", cls: ok ? "ok" : "bad", hint: ok ? "" : exprHint(prev.expr, a.expr, scope) }; }
             else if (free.size === 1 && free.has("x")) r = { show: "graphable", cls: "note" };
             prev = a; break;
           }
@@ -364,7 +430,7 @@ function pointList(s) {
   if (pts.some(p => !p)) return null;
   try { return pts.map(([a, b]) => [Number(M().evaluate(a)), Number(M().evaluate(b))]); } catch (_) { return null; }
 }
-const RESERVED = ["x", "y", "t", "theta", "r"];
+const RESERVED = ["x", "y", "z", "t", "theta", "r"];
 function paramsOf(exprs, scope) { const out = new Set(); for (const e of exprs) for (const s of freeSymbols(e, scope)) if (!RESERVED.includes(s)) out.add(s); return [...out]; }
 // returns a description used by the plotter
 export function compileRow(src, scope) {
@@ -376,11 +442,15 @@ export function compileRow(src, scope) {
     if ((mm = /^<(.+)>$/.exec(s))) { const p = topLevelSplit(mm[1], [","]); if (p.length === 2) return { type: "vector", exprs: p, params: paramsOf(p, scope), c: p.map(x => m.parse(x).compile()) }; }
     const pts = pointList(s);
     if (pts) return { type: "points", pts, params: [] };
+    const t3 = /^\((.*)\)$/.exec(s.trim()) && topLevelSplit(s.trim().slice(1, -1), [","]);
+    if (t3 && t3.length === 3) return { type: "curve3", exprs: t3, params: paramsOf(t3, scope), c: t3.map(x => m.parse(x.trim()).compile()) };
     const tp = tuple(s);
     if (tp) return { type: "param", exprs: tp, params: paramsOf(tp, scope), c: tp.map(x => m.parse(x).compile()) };
     const rel = splitRelation(s);
     if (!rel) {
-      const f = m.parse(s); return { type: "fx", params: paramsOf([s], scope), c: f.compile() };
+      const f = m.parse(s);
+      if (freeSymbols(s, scope).has("y")) return { type: "surface", params: paramsOf([s], scope), c: f.compile() };
+      return { type: "fx", params: paramsOf([s], scope), c: f.compile() };
     }
     const L = rel.lhs.trim(), R = rel.rhs.trim();
     if (rel.op === "=") {
@@ -388,6 +458,7 @@ export function compileRow(src, scope) {
       if (L === "y" && !fl.has("y")) return { type: "fx", params: paramsOf([R], scope), c: m.parse(R).compile() };
       if (L === "x" && !fl.has("x")) return { type: "xy", params: paramsOf([R], scope), c: m.parse(R).compile() };
       if (L === "r" && !fl.has("r")) return { type: "polar", params: paramsOf([R], scope), c: m.parse(R).compile() };
+      if (L === "z" && !fl.has("z")) return { type: "surface", params: paramsOf([R], scope), c: m.parse(R).compile() };
       if (/^[a-zA-Z]\w*\(x\)$/.test(L)) return { type: "fx", params: paramsOf([R], scope).filter(p => p !== L.split("(")[0]), c: m.parse(R).compile() };
       return { type: "implicit", params: paramsOf([L, R], scope), c: m.parse(`(${L}) - (${R})`).compile() };
     }
@@ -416,7 +487,92 @@ function niceStep(range, target) { const raw = range / target, p = Math.pow(10, 
 const fmtTick = v => { const s = +v.toPrecision(6); return String(Math.abs(s) < 1e-12 ? 0 : s).replace("-", "−"); };
 
 // Draw a graph into ctx (already scaled so 1 unit = 1 local px of the item); W,H in local px, k = device px per local px
+// ---------- 3D graphs: surfaces z = f(x, y) and space curves (x(t), y(t), z(t)) ----------
+export const is3D = g => g.rows.some(r => !r.hidden && r._c && (r._c.type === "surface" || r._c.type === "curve3"));
+export function defaultView3() { return { az: -0.7, el: 0.5, r: 5 }; }
+function hexRGB(h) { const n = parseInt((h || "#2356E4").slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; }
+function draw3D(ctx, g, sc, ev, W, H, k, theme) {
+  const v3 = g.view3 || (g.view3 = defaultView3());
+  const R = v3.r, ca = Math.cos(v3.az), sa = Math.sin(v3.az), ce = Math.cos(v3.el), se = Math.sin(v3.el);
+  const s = Math.min(W, H) / (R * 3.3), cx = W / 2, cy = H / 2 + H * 0.04;
+  // project: rotate about z by az, view from elevation el
+  const proj = (x, y, z) => { const xr = x * ca - y * sa, yr = x * sa + y * ca; return [cx + xr * s, cy - (yr * se + z * ce) * s, -yr * ce + z * se]; };
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();
+  ctx.fillStyle = theme.bg; ctx.fillRect(0, 0, W, H);
+  // floor grid at z = −R
+  ctx.lineWidth = 1 / k; ctx.strokeStyle = theme.grid; ctx.beginPath();
+  for (let i = -4; i <= 4; i++) { const t = R * i / 4; let a = proj(t, -R, -R), b = proj(t, R, -R); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); a = proj(-R, t, -R); b = proj(R, t, -R); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); }
+  ctx.stroke();
+  // shared vertical scale so several surfaces line up
+  const N = Math.max(22, Math.min(46, Math.round(20 + k * 8)));
+  const surfaces = [];
+  let zmax = 0;
+  for (const row of g.rows) {
+    if (row.hidden || !row._c || row._c.type !== "surface") continue;
+    for (const p of row._c.params || []) if (!sc.has(p)) sc.set(p, 1);
+    const Z = new Float64Array((N + 1) * (N + 1));
+    for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) {
+      const x = -R + 2 * R * i / N, y = -R + 2 * R * j / N, z = ev(row._c.c, [["x", x], ["y", y]]);
+      Z[j * (N + 1) + i] = z; if (isFinite(z)) zmax = Math.max(zmax, Math.abs(z));
+    }
+    surfaces.push({ row, Z });
+  }
+  const zs = zmax > 0 ? Math.min(1, R / zmax) : 1;  // squash tall surfaces into the box
+  const quads = [];
+  const L = [-0.35, -0.45, 0.82];
+  for (const { row, Z } of surfaces) {
+    const [cr, cg, cb] = hexRGB(row.color);
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const id = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]];
+      const P = id.map(([a, b]) => { const z = Z[b * (N + 1) + a]; return [-R + 2 * R * a / N, -R + 2 * R * b / N, z * zs]; });
+      if (P.some(p => !isFinite(p[2]) || Math.abs(p[2]) > R * 1.6)) continue;
+      const ux = P[1][0] - P[0][0], uy = P[1][1] - P[0][1], uz = P[1][2] - P[0][2], vx = P[3][0] - P[0][0], vy = P[3][1] - P[0][1], vz = P[3][2] - P[0][2];
+      let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
+      const shade = 0.42 + 0.58 * Math.abs(nx * L[0] + ny * L[1] + nz * L[2]);
+      const hz = ((P[0][2] + P[2][2]) / 2 / R + 1) / 2; // height tint
+      const mix = (c) => Math.round(Math.min(255, (c * (0.75 + 0.5 * hz)) * shade));
+      const S2 = P.map(p => proj(p[0], p[1], p[2]));
+      quads.push({ d: (S2[0][2] + S2[1][2] + S2[2][2] + S2[3][2]) / 4, S2, fill: `rgb(${mix(cr)},${mix(cg)},${mix(cb)})` });
+    }
+  }
+  quads.sort((a, b) => a.d - b.d);
+  ctx.lineWidth = 0.6 / k; ctx.strokeStyle = "rgba(0,0,0,.14)"; ctx.lineJoin = "round";
+  for (const q of quads) {
+    ctx.beginPath(); ctx.moveTo(q.S2[0][0], q.S2[0][1]); for (let m = 1; m < 4; m++) ctx.lineTo(q.S2[m][0], q.S2[m][1]); ctx.closePath();
+    ctx.fillStyle = q.fill; ctx.fill(); ctx.stroke();
+  }
+  // space curves
+  for (const row of g.rows) {
+    if (row.hidden || !row._c || row._c.type !== "curve3") continue;
+    for (const p of row._c.params || []) if (!sc.has(p)) sc.set(p, 1);
+    ctx.strokeStyle = row.color; ctx.lineWidth = 2.6 / k; ctx.beginPath(); let pen = false;
+    const T = row.tmax || Math.PI * 2, M2 = 600;
+    for (let i = 0; i <= M2; i++) {
+      const t = T * i / M2, x = ev(row._c.c[0], [["t", t]]), y = ev(row._c.c[1], [["t", t]]), z = ev(row._c.c[2], [["t", t]]);
+      if (![x, y, z].every(isFinite)) { pen = false; continue; }
+      const p = proj(x, y, z); pen ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); pen = true;
+    }
+    ctx.stroke();
+  }
+  // axes with labels
+  ctx.lineWidth = 1.3 / k; ctx.strokeStyle = theme.axis; ctx.fillStyle = theme.label;
+  ctx.font = `600 12px -apple-system, "SF Pro Text", "Segoe UI", sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  for (const [ax, label] of [[[R * 1.15, 0, 0], "x"], [[0, R * 1.15, 0], "y"], [[0, 0, R * 1.15], "z"]]) {
+    const o = proj(0, 0, 0), e = proj(ax[0], ax[1], ax[2]);
+    ctx.beginPath(); ctx.moveTo(o[0], o[1]); ctx.lineTo(e[0], e[1]); ctx.stroke();
+    const l = proj(ax[0] * 1.1, ax[1] * 1.1, ax[2] * 1.1); ctx.fillText(label, l[0], l[1]);
+  }
+  ctx.textAlign = "left"; ctx.font = `500 11px -apple-system, "SF Pro Text", "Segoe UI", sans-serif`;
+  ctx.fillText(`x, y ∈ [−${+R.toPrecision(3)}, ${+R.toPrecision(3)}]${zs < 1 ? `   z × ${+zs.toPrecision(2)}` : ""}`, 10, H - 12);
+  ctx.restore();
+}
+
 export function drawGraph(ctx, g, scope, W, H, k, theme) {
+  if (is3D(g)) {
+    const sc = new Map(scope); for (const [p, val] of Object.entries(g.params || {})) sc.set(p, val);
+    const ev = (c, vars) => { for (const [nn, x] of vars) sc.set(nn, x); try { const r = c.evaluate(sc); return typeof r === "number" ? r : (r && typeof r.re === "number" && Math.abs(r.im) < 1e-9 ? r.re : NaN); } catch (_) { return NaN; } };
+    return draw3D(ctx, g, sc, ev, W, H, k, theme);
+  }
   const v = g.view, sx = W / (v.xmax - v.xmin), sy = H / (v.ymax - v.ymin);
   const X = x => (x - v.xmin) * sx, Y = y => H - (y - v.ymin) * sy;
   ctx.save();

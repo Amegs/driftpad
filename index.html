@@ -96,6 +96,7 @@
     <div class="mc-head">
       <span class="mc-title"><svg class="i" viewBox="0 0 24 24"><path d="M2.5 13.5h2.6l2.6 6.5L12.4 4H21"/><path d="M14.5 11.5l5 6M19.5 11.5l-5 6"/></svg>Math</span>
       <div class="mc-actions">
+        <button id="mcAsk" class="chipbtn tutor" aria-pressed="false" title="Ask the AI tutor about this block">Ask tutor</button>
         <button id="mcCheck" class="chipbtn" aria-pressed="true" title="Check each line against the one above">Check steps</button>
         <button id="mcGraph" class="chipbtn" title="Graph this block"><svg class="i" viewBox="0 0 24 24"><path d="M4 3.5v16.5h16.5"/><path d="M6.5 16c2.5-7 5-9.5 7-5.5s3.5 3 5.5-3.5"/></svg>Graph</button>
         <button id="mcKb" class="ib sm" aria-pressed="true" aria-label="Math keyboard" title="Math keyboard"><svg class="i" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2.2"/><path d="M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M7.5 14h9"/></svg></button>
@@ -104,6 +105,10 @@
     </div>
     <div class="mc-body"><textarea id="mcInput" rows="2" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-label="Math"></textarea><div id="mcRes" class="mc-res" aria-live="polite"></div></div>
     <p id="mcTip" class="mc-tip"></p>
+    <div id="mcTutor" class="mc-tutor" hidden>
+      <div class="mt-row"><input id="mtQ" class="field" placeholder="Ask about this problem, or leave empty for a hint" autocomplete="off"><button id="mtSend" class="btn small primary">Ask</button></div>
+      <div id="mtOut" class="mt-out" aria-live="polite"></div>
+    </div>
   </div>
   <div id="mathKb" class="mathkb chrome" hidden></div>
   <textarea id="ted" hidden rows="1" spellcheck="true" autocapitalize="sentences" aria-label="Text"></textarea>

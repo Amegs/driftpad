@@ -630,7 +630,7 @@ function selScreenBox() {
 }
 
 // ---------- history ----------
-const SNAP_KEYS = ["ox", "oy", "u", "rot", "col", "fill", "text", "size", "sw", "pg", "_pgx", "_pgy", "z", "ly", "lines", "check", "rows", "params", "view", "open", "w", "h"];
+const SNAP_KEYS = ["ox", "oy", "u", "rot", "col", "fill", "text", "size", "sw", "pg", "_pgx", "_pgy", "z", "ly", "lines", "check", "rows", "params", "view", "view3", "open", "w", "h"];
 function cleanData(v) {
   if (Array.isArray(v)) return v.map(cleanData);
   if (v && typeof v === "object" && !ArrayBuffer.isView(v)) { const o = {}; for (const k in v) if (k[0] !== "_") o[k] = cleanData(v[k]); return o; }
@@ -921,6 +921,7 @@ function moveAction(e) {
       invalidateOverlay(); break;
     }
     case "gpan": {
+      if (MX.is3D(a.it)) { const v3 = a.it.view3 || (a.it.view3 = MX.defaultView3()); v3.az -= (e.clientX - a.lx) * 0.01; v3.el = G.clamp(v3.el + (e.clientY - a.ly) * 0.008, 0.05, 1.5); a.lx = e.clientX; a.ly = e.clientY; a.it._v = (a.it._v || 0) + 1; invalidate(); break; }
       const it = a.it, v = it.view, p0 = s2w(a.lx, a.ly), p1 = s2w(e.clientX, e.clientY), l0 = G.toLocal(it, p0.x, p0.y), l1 = G.toLocal(it, p1.x, p1.y);
       const kx = (v.xmax - v.xmin) / it.w, ky = (v.ymax - v.ymin) / it.h, dx = (l1.x - l0.x) * kx, dy = (l1.y - l0.y) * ky;
       v.xmin -= dx; v.xmax -= dx; v.ymin += dy; v.ymax += dy; it._v = (it._v || 0) + 1; a.lx = e.clientX; a.ly = e.clientY;
@@ -1936,7 +1937,8 @@ function openSettings(anchor) {
   pop.append(sec("Rotate with two fingers", segmented("setRot", [["on", "On"], ["off", "Off"]], prefs.rotate[mk] ? "on" : "off", v => { prefs.rotate[mk] = v === "on"; savePrefs(); if (v === "off" && S.cam.r) animateCam(Object.assign({}, S.cam, { r: 0 })); }).node));
   pop.append(sec("Hold to snap shapes", segmented("setSnap", [["on", "On"], ["off", "Off"]], prefs.snap ? "on" : "off", v => { prefs.snap = v === "on"; savePrefs(); renderOptions(); }).node));
   const acts = el("div", { class: "pop-actions" });
-  acts.append(el("button", { class: "btn", onclick: () => { closePopovers(); openExport(); }, html: icon("share") + "<span>Export & share…</span>" }));
+  acts.append(el("button", { class: "btn", onclick: () => { closePopovers(); openExport(); }, html: icon("share") + "<span>Export & share…</span>" }),
+    el("button", { class: "btn", onclick: () => { closePopovers(); openAiSetup(); }, html: icon("math") + `<span>AI tutor: ${aiReady() ? "on" : "set up"}</span>` }));
   pop.append(acts);
   pop.hidden = false;
   const r = anchor.getBoundingClientRect(), pr = pop.getBoundingClientRect();
@@ -2038,6 +2040,7 @@ function openMath(it, w) {
   const card = $("#mathCard"), inp = $("#mcInput");
   inp.value = it.lines.join("\n");
   $("#mcCheck").setAttribute("aria-pressed", String(it.check !== false));
+  $("#mcTutor").hidden = true; $("#mcAsk").setAttribute("aria-pressed", "false"); $("#mtOut").innerHTML = ""; $("#mtQ").value = "";
   card.hidden = false;
   kbTarget = inp;
   if (prefs.mathKb) showKb(true); else showKb(false);
@@ -2060,11 +2063,14 @@ function renderMathCard() {
   box.innerHTML = "";
   lines.forEach((_, i) => {
     const r = res[i] || { show: "", cls: "" };
-    box.append(el("div", { class: "mcr " + r.cls, title: r.err || r.show, text: r.cls === "err" ? "?" : r.show }));
+    const d = el("div", { class: "mcr " + r.cls, title: r.hint || r.err || r.show, text: r.cls === "err" ? "?" : r.show });
+    if (r.hint) d.addEventListener("click", () => { $("#mcTip").textContent = "Why ✗: " + r.hint; $("#mcTip").className = "mc-tip hint"; });
+    box.append(d);
   });
-  const err = res.find(r => r.cls === "err");
-  $("#mcTip").textContent = err ? "Couldn't read: " + err.err : "Write with Apple Pencil or type. One step per line; a blank line starts a new problem.";
-  $("#mcTip").classList.toggle("bad", !!err);
+  const err = res.find(r => r.cls === "err"), bad = res.find(r => r.cls === "bad" && r.hint);
+  const tip = $("#mcTip");
+  tip.textContent = bad ? "Why ✗: " + bad.hint : err ? "Couldn't read: " + err.err : "Write with Apple Pencil or type. One step per line; a blank line starts a new problem.";
+  tip.classList.toggle("bad", !!err && !bad); tip.classList.toggle("hint", !!bad);
 }
 function positionMathCard() {
   if (!mathEd) return;
@@ -2187,6 +2193,7 @@ function closeGraphPanel() {
 }
 function bumpGraph(it) { it._v = (it._v || 0) + 1; invalidate(); scheduleGraphSave(); }
 function zoomGraph(it, f, fx = 0.5, fy = 0.5) {
+  if (MX.is3D(it)) { const v3 = it.view3 || (it.view3 = MX.defaultView3()); v3.r = G.clamp(v3.r * f, 0.05, 1e6); bumpGraph(it); return; }
   const v = it.view, cx = v.xmin + (v.xmax - v.xmin) * fx, cy = v.ymin + (v.ymax - v.ymin) * fy;
   v.xmin = cx - (cx - v.xmin) * f; v.xmax = cx + (v.xmax - cx) * f; v.ymin = cy - (cy - v.ymin) * f; v.ymax = cy + (v.ymax - cy) * f;
   bumpGraph(it);
@@ -2240,15 +2247,88 @@ function renderGraphPanel() {
   const view = el("div", { class: "gp-view" },
     el("button", { class: "btn small", onclick: () => zoomGraph(it, 1 / 1.4), html: icon("plus") + "<span>Zoom in</span>" }),
     el("button", { class: "btn small", onclick: () => zoomGraph(it, 1.4), html: '<svg class="i" viewBox="0 0 24 24"><path d="M6 12h12"/></svg><span>Zoom out</span>' }),
-    el("button", { class: "btn small", onclick: () => { it.view = MX.defaultView(it.w, it.h); bumpGraph(it); }, html: icon("fit") + "<span>Reset</span>" }));
+    el("button", { class: "btn small", onclick: () => { it.view = MX.defaultView(it.w, it.h); delete it.view3; bumpGraph(it); }, html: icon("fit") + "<span>Reset</span>" }));
   p.append(list, add, params, el("h3", { text: "View" }), view,
-    el("p", { class: "help", text: "Drag on the graph to move around, scroll to zoom. Supports y = f(x), x = f(y), any equation in x and y, inequalities, r = f(θ), (x(t), y(t)), points (1,2),(3,4) and vectors <3,4>. Letters like a and b become sliders." }));
+    el("p", { class: "help", text: "Drag on the graph to move around, scroll to zoom. Supports y = f(x), x = f(y), any equation in x and y, inequalities, r = f(θ), (x(t), y(t)), points (1,2),(3,4), vectors <3,4>, and in 3D z = f(x, y) or (x(t), y(t), z(t)). Letters like a and b become sliders." }));
 }
 function rowInfo(row) {
   const c = row._c; if (!c) return "";
   if (c.type === "error") return "Can't read this yet";
   if (c.type === "points") { if (row.fit && row.fit !== "none") { const f = MX.fitPoints(c.pts, row.fit); return f ? `${f.eq}   R² = ${f.r2.toFixed(4)}` : "This fit doesn't work for these points"; } return `${c.pts.length} points`; }
-  return { fx: "function of x", xy: "function of y", implicit: "curve", ineq: "region", polar: "polar curve", param: "parametric curve, t from 0 to 2π", vector: "vector from the origin", empty: "" }[c.type] || "";
+  return { surface: "3D surface: drag the graph to turn it", curve3: "3D curve, t from 0 to 2π", fx: "function of x", xy: "function of y", implicit: "curve", ineq: "region", polar: "polar curve", param: "parametric curve, t from 0 to 2π", vector: "vector from the origin", empty: "" }[c.type] || "";
+}
+
+// ---------- AI tutor (optional, uses the student's own free key) ----------
+const AI_DEFAULT = { provider: "gemini", key: "", model: "gemini-3.5-flash-lite", base: "https://api.groq.com/openai/v1", omodel: "" };
+const aiConf = () => Object.assign({}, AI_DEFAULT, lsGet("dp2:ai", {}));
+const aiReady = () => { const c = aiConf(); return !!c.key && (c.provider === "gemini" ? !!c.model : !!(c.base && c.omodel)); };
+async function openAiSetup() {
+  const c = aiConf();
+  const res = await modal((box, done) => {
+    const prov = segmented("aiProv", [["gemini", "Google Gemini"], ["openai", "Other service"]], c.provider, v => { c.provider = v; sync(); });
+    const key = el("input", { class: "field", id: "aiKey", type: "password", value: c.key, placeholder: "Paste your API key", autocomplete: "off" });
+    const model = el("input", { class: "field", id: "aiModel", value: c.model, placeholder: "gemini-3.5-flash-lite", autocapitalize: "off" });
+    const base = el("input", { class: "field", id: "aiBase", value: c.base, placeholder: "https://api.example.com/v1", autocapitalize: "off" });
+    const omodel = el("input", { class: "field", id: "aiOModel", value: c.omodel, placeholder: "model name", autocapitalize: "off" });
+    const gHelp = el("p", { class: "help-text" }, "Free key: open ", el("a", { href: "https://aistudio.google.com/app/apikey", target: "_blank", rel: "noopener", text: "aistudio.google.com/app/apikey" }), ", sign in with a Google account, tap Create API key and paste it here. If Google renames its models, change the model name.");
+    const oHelp = el("p", { class: "help-text", text: "Any service with an OpenAI-style chat API works (for example Groq or OpenRouter, which have free models, or a model running on your own computer). Enter its address, model name and key." });
+    const gBox = el("div", {}, el("label", { class: "flabel", for: "aiModel", text: "Model" }), model, gHelp);
+    const oBox = el("div", {}, el("label", { class: "flabel", for: "aiBase", text: "Address" }), base, el("label", { class: "flabel", for: "aiOModel", text: "Model" }), omodel, oHelp);
+    function sync() { gBox.hidden = c.provider !== "gemini"; oBox.hidden = c.provider === "gemini"; }
+    sync();
+    box.append(el("h2", { text: "AI tutor" }),
+      el("p", { text: "Optional. When you tap Ask, your working in that math block is sent to the service you choose. Your key is kept on this iPad only." }),
+      el("div", { class: "flabel", text: "Service" }), prov.node, el("label", { class: "flabel", for: "aiKey", text: "API key" }), key, gBox, oBox,
+      el("div", { class: "actions" },
+        c.key ? el("button", { class: "btn", text: "Remove key", onclick: () => done({ remove: true }) }) : null,
+        el("button", { class: "btn", text: "Cancel", onclick: () => done(null) }),
+        el("button", { class: "btn primary", text: "Save", onclick: () => done({ provider: c.provider, key: key.value.trim(), model: model.value.trim(), base: base.value.trim(), omodel: omodel.value.trim() }) })));
+  });
+  if (!res) return false;
+  if (res.remove) { lsSet("dp2:ai", {}); toast("AI tutor key removed"); return false; }
+  lsSet("dp2:ai", res); toast(aiReady() ? "AI tutor ready" : "Add a key to use the tutor");
+  return aiReady();
+}
+async function callTutor(system, user) {
+  const c = aiConf();
+  if (!navigator.onLine) throw new Error("The tutor needs internet. Everything else works offline.");
+  let r, j;
+  if (c.provider === "gemini") {
+    r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(c.model)}:generateContent`, {
+      method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": c.key },
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [{ text: user }] }] })
+    });
+    j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(r.status === 429 ? "You've used up the free tutor requests for now. Try again later." : (j.error && j.error.message) || `The service answered ${r.status}`);
+    const parts = j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts;
+    return parts ? parts.map(p => p.text || "").join("").trim() : "No answer came back. Try rephrasing.";
+  }
+  r = await fetch(`${c.base.replace(/\/+$/, "")}/chat/completions`, {
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${c.key}` },
+    body: JSON.stringify({ model: c.omodel, max_tokens: 500, messages: [{ role: "system", content: system }, { role: "user", content: user }] })
+  });
+  j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(r.status === 429 ? "Rate limit reached. Try again in a minute." : (j.error && (j.error.message || j.error)) || `The service answered ${r.status}`);
+  return (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content || "").trim() || "No answer came back.";
+}
+async function askTutor() {
+  if (!mathEd) return;
+  const out = $("#mtOut");
+  if (!aiReady()) {
+    out.innerHTML = "";
+    out.append(el("p", { text: "The tutor is optional and uses your own free AI key. Driftpad's own step checks and hints work without it." }),
+      el("button", { class: "btn small primary", text: "Set up the tutor", onclick: async () => { if (await openAiSetup()) askTutor(); } }));
+    return;
+  }
+  const it = mathEd.it, res = S.mathRes.get(it.id) || [], q = $("#mtQ").value.trim();
+  const work = it.lines.map((l, i) => { const r = res[i] || {}; return `${i + 1}. ${l || "(blank line)"}${r.show ? `   [app check: ${r.show}${r.hint ? " — " + r.hint : ""}]` : ""}`; }).join("\n");
+  const system = "You are a friendly, concise math tutor for a computer engineering student working in a handwritten notes app. You see their working, one step per line, with the app's automatic checks in square brackets. Point to the first mistake or suggest the next step in at most 4 short sentences. Don't give the full solution unless they ask for it. Write math in plain text (x^2, sqrt(x), d/dx, integral).";
+  const user = `My working:\n${work}\n\n${q || "Give me a hint for the next step, or tell me what's wrong."}`;
+  out.innerHTML = ""; out.append(el("p", { class: "mt-wait", text: "Thinking…" }));
+  $("#mtSend").disabled = true;
+  try { const ans = await callTutor(system, user); out.innerHTML = ""; for (const para of ans.split(/\n{2,}/)) out.append(el("p", { text: para })); }
+  catch (e) { out.innerHTML = ""; out.append(el("p", { class: "mt-err", text: e.message || String(e) }), el("button", { class: "btn small", text: "Tutor settings", onclick: () => openAiSetup() })); }
+  finally { $("#mtSend").disabled = false; positionMathCard(); }
 }
 
 // ---------- pen presets & pen types ----------
@@ -2390,6 +2470,10 @@ function bindOnce() {
   $("#mcInput").addEventListener("focus", () => { kbTarget = $("#mcInput"); });
   $("#mcInput").addEventListener("keydown", e => { if (e.key === "Escape") { e.preventDefault(); closeMath(); } });
   $("#mcDone").addEventListener("click", () => closeMath());
+  $("#mcAsk").addEventListener("click", () => { const t = $("#mcTutor"); t.hidden = !t.hidden; $("#mcAsk").setAttribute("aria-pressed", String(!t.hidden)); if (!t.hidden) { kbTarget = $("#mtQ"); if (!aiReady()) askTutor(); } positionMathCard(); });
+  $("#mtSend").addEventListener("click", askTutor);
+  $("#mtQ").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); askTutor(); } });
+  $("#mtQ").addEventListener("focus", () => { kbTarget = $("#mtQ"); });
   $("#mcKb").addEventListener("click", () => showKb($("#mathKb").hidden));
   $("#mcGraph").addEventListener("click", () => { if (mathEd) graphFromMath(mathEd.it); });
   $("#mcCheck").addEventListener("click", e => { if (!mathEd) return; const it = mathEd.it; it.check = it.check === false; e.currentTarget.setAttribute("aria-pressed", String(it.check !== false)); recomputeMath(true); renderMathCard(); });

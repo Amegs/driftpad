@@ -29,6 +29,9 @@ and Sideloadly installs it from your Windows PC.
 - **Graphs:** select a block → Graph, or New graph. y = f(x), x = f(y), any equation in x and y, inequalities (shaded),
   r = f(θ), parametric (x(t), y(t)), points with curve fits (linear, quadratic, exponential, power, log) and vectors <3,4>.
   Extra letters become sliders. Drag the graph to pan, scroll or use the buttons to zoom.
+- **3D graphs:** `z = f(x, y)` surfaces and `(x(t), y(t), z(t))` space curves; drag to turn, zoom with the buttons.
+- **Why ✗?** Wrong steps get an offline explanation: sign slips, terms moved across the = without flipping, factors, lost or extra solutions.
+- **AI tutor (optional):** Ask tutor in a math block sends that block to an AI service using your own key (a free Google AI Studio key, or any OpenAI-style service). Set it up under ••• → AI tutor. The key stays on the device.
 
 ## Put it on your iPad as a web app (no Mac needed)
 

@@ -349,3 +349,18 @@ body.editing { overflow: hidden; position: fixed; inset: 0; }
 .gp-slider b { font: italic 600 16px "Iowan Old Style", Palatino, Georgia, serif; }
 .gp-slider input { accent-color: var(--fg); }
 .gp-view { display: flex; flex-wrap: wrap; gap: 2px; }
+.mc-tip.hint { color: var(--danger); font-weight: 500; }
+.mcr.bad { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.chipbtn.tutor[aria-pressed="true"] { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+.mc-tutor { margin-top: 10px; border-top: 1px solid var(--line-2); padding-top: 10px; }
+.mt-row { display: flex; gap: 8px; align-items: center; }
+.mt-row .field { height: 38px; font-size: 15px; }
+.mt-out { font-size: 14px; line-height: 1.5; max-height: 220px; overflow-y: auto; }
+.mt-out p { margin: 8px 2px 0; }
+.mt-out .btn { margin-top: 8px; }
+.mt-wait { color: var(--muted); }
+.mt-err { color: var(--danger); }
+.help-text { font-size: 13px; color: var(--muted); line-height: 1.5; margin: 8px 0 0 !important; }
+.help-text a { color: var(--accent); }
+.btn.small.primary { background: var(--invert-bg); color: var(--invert-fg); padding: 0 14px; }
+.btn.small.primary:hover { background: var(--invert-bg); opacity: .88; }
