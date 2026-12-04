@@ -12,10 +12,23 @@ and Sideloadly installs it from your Windows PC.
 - PDF import as an annotatable document or onto the canvas; slides stay sharp at any zoom
 - Pens: fountain, ballpoint, brush, pencil (grain), marker; highlighter; precise/whole/highlighter eraser
 - Shapes (10 kinds, hold-to-snap from handwriting), lasso with move/resize/rotate, text, pictures, laser pointer
-- Ruler that you move and twist with your fingers; the Pencil draws along its edge
+- Ruler and protractor that you move and twist with your fingers; the Pencil draws along the ruler and at exact angles from the protractor
+- Pen presets (tap + to save the current pen), icon pen picker, study tape (tap to reveal), sticky notes, eyedropper
+- Backgrounds: dots, grid, lines, graph, isometric, music or blank in nine colours (incl. blueprint and chalkboard); notebook pages in ruled, narrow, grid, graph, dots, isometric, Cornell, music or blank
 - Layers: add, rename, reorder, hide, lock, opacity, move selected items between layers
 - Export: what's on screen, the whole drawing, one page or all pages · PNG, JPG or PDF · three quality levels
 - Share through the iPad share sheet, or as a `.driftpad` file another Driftpad user can open and edit
+
+## Math (inspired by Derive)
+- **Math blocks** (√x tool, or press M): write with Apple Pencil (iPad turns it into text) or use the math keyboard.
+  Results appear beside each line: arithmetic, fractions, variables (`a = 5`), functions (`f(x) = x² − 4`, then `f(5)`),
+  units (`60 mi/h to m/s`), matrices (`det([1,2;3,4])`), complex numbers.
+- **Solving:** `2x + 3 = 11` → x = 4; `x² − 4 = 0` → x = −2, 2; two equations in x and y → the system's solution; `solve …`.
+- **Calculus:** `d/dx x³ sin x`, `integral(x², x, 0, 3)`, `limit(sin(x)/x, x, 0)`, `series(1/2^n, n, 0, 30)`.
+- **Step checking:** each line is checked against the one above (✓ or ✗ "doesn't follow"). A blank line starts a new problem.
+- **Graphs:** select a block → Graph, or New graph. y = f(x), x = f(y), any equation in x and y, inequalities (shaded),
+  r = f(θ), parametric (x(t), y(t)), points with curve fits (linear, quadratic, exponential, power, log) and vectors <3,4>.
+  Extra letters become sliders. Drag the graph to pan, scroll or use the buttons to zoom.
 
 ## Put it on your iPad as a web app (no Mac needed)
 

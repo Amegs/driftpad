@@ -223,7 +223,9 @@ async function newFolder() {
 async function newCanvas() { const n = await createFile("canvas", `Canvas ${today()}`, {}); openNode(n); }
 async function newNotebook() {
   const opts = await modal((box, done) => {
-    const tpl = segmented("nbTpl", [["ruled", "Ruled"], ["grid", "Grid"], ["dots", "Dots"], ["blank", "Blank"]], "ruled");
+    const tplSel = el("select", { class: "field", id: "nbTpl" });
+    for (const [v, label] of [["ruled", "Ruled"], ["narrow", "Narrow ruled"], ["grid", "Grid"], ["graph", "Graph paper"], ["dots", "Dots"], ["iso", "Isometric"], ["cornell", "Cornell notes"], ["music", "Music staff"], ["blank", "Blank"]]) tplSel.append(el("option", { value: v, text: label }));
+    const tpl = { node: tplSel, value: () => tplSel.value };
     const ori = segmented("nbOri", [["portrait", "Portrait"], ["landscape", "Landscape"]], "portrait");
     const size = segmented("nbSize", [["a4", "A4"], ["letter", "US Letter"]], "a4");
     const name = el("input", { class: "field", id: "nbName", value: `Notebook ${today()}`, maxlength: "120" });

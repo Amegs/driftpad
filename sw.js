@@ -1,9 +1,9 @@
 // Offline cache for the app shell. Bump VERSION when files change.
-const VERSION = "driftpad-v2";
+const VERSION = "driftpad-v3";
 const FILES = [
   "./", "index.html", "manifest.webmanifest", "css/app.css",
-  "js/main.js", "js/home.js", "js/editor.js", "js/geom.js", "js/pdfm.js", "js/db.js", "js/ui.js", "js/share.js",
-  "vendor/pdf.min.js", "vendor/pdf.worker.min.js", "vendor/pdf-lib.min.js",
+  "js/main.js", "js/home.js", "js/editor.js", "js/geom.js", "js/pdfm.js", "js/db.js", "js/ui.js", "js/share.js", "js/mathx.js",
+  "vendor/pdf.min.js", "vendor/pdf.worker.min.js", "vendor/pdf-lib.min.js", "vendor/math.min.js",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "icons/maskable-512.png"
 ];
 self.addEventListener("install", e => {

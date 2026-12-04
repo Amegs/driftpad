@@ -29,8 +29,8 @@ export function localBox(it, measure) {
       for (let i = 0; i < P.length; i += 2) { x0 = Math.min(x0, P[i]); x1 = Math.max(x1, P[i]); y0 = Math.min(y0, P[i + 1]); y1 = Math.max(y1, P[i + 1]); }
       b = { x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad };
     } else b = { x0: -pad, y0: -pad, x1: it.w + pad, y1: it.h + pad };
-  } else if (it.t === "tx") {
-    const m = measure(it); b = { x0: 0, y0: 0, x1: Math.max(m.w, it.size * 0.4), y1: m.h };
+  } else if (it.t === "tx" || it.t === "mx") {
+    const m = measure(it); b = { x0: it.t === "mx" ? -10 : 0, y0: it.t === "mx" ? -6 : 0, x1: Math.max(m.w, (it.size || 20) * 0.4), y1: m.h };
   } else {
     b = { x0: 0, y0: 0, x1: it.w, y1: it.h };
   }
