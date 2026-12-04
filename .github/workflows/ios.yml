@@ -7,6 +7,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   ipa:
     runs-on: macos-15
@@ -58,3 +61,12 @@ jobs:
           name: Driftpad-ipa
           path: Driftpad.ipa
           retention-days: 30
+
+      # Plain download link, no GitHub sign-in needed:
+      # https://github.com/<owner>/<repo>/releases/latest/download/Driftpad.ipa
+      - name: Publish on the Releases page
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" Driftpad.ipa             --title "Driftpad build ${{ github.run_number }}"             --notes "Install with Sideloadly or AltStore. See SIDELOADING.md."             --latest
