@@ -1,0 +1,19 @@
+{
+  "name": "driftpad",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Handwritten notes on an infinite canvas, notebooks and PDF annotation.",
+  "scripts": {
+    "build:web": "node scripts/build-web.mjs",
+    "sync": "npm run build:web && npx cap sync ios"
+  },
+  "dependencies": {
+    "@capacitor/core": "8.6.2",
+    "@capacitor/ios": "8.6.2",
+    "@capacitor/share": "8.0.3",
+    "@capacitor/filesystem": "8.1.5"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.6.2"
+  }
+}
