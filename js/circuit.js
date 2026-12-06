@@ -1,5 +1,5 @@
-// Circuit components: clean schematic symbols drawn between two points, plus
-// recognition of hand-drawn resistors (zigzags) and inductors (loops).
+// Circuit components --> clean schematic symbols drawn between two points, plus
+// recognition of hand drawn resistors (zigzags) and inductors (loops)
 export const PARTS = [
   ["wire", "Wire", ""], ["resistor", "Resistor", "R"], ["capacitor", "Capacitor", "C"], ["inductor", "Inductor", "L"],
   ["vsource", "DC voltage source", "V"], ["acsource", "AC source", "V"], ["isource", "Current source", "I"], ["battery", "Battery", "B"],
@@ -7,7 +7,7 @@ export const PARTS = [
 ];
 export const prefixOf = kind => (PARTS.find(p => p[0] === kind) || [0, 0, ""])[2];
 
-// Draw an item whose pts are [x1, y1, x2, y2] (or a 3-point wire) in local coordinates.
+// Draw an item whose pts are [x1, y1, x2, y2] (or a 3 point wire) in local coordinates
 export function draw(c, it, col) {
   const P = it.pts, sw = it.sw || 2;
   c.strokeStyle = col; c.fillStyle = col; c.lineWidth = sw; c.lineCap = c.lineJoin = "round";
@@ -85,7 +85,7 @@ export function bounds(it) {
   return { x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad };
 }
 
-// Small preview icons for the toolbar (inline SVG, trusted constants only).
+// Small preview icons for the toolbar (inline SVG, trusted constants only)
 export function previewSVG(kind) {
   const it = kind === "wire" ? { kind, pts: [3, 8, 16, 8, 16, 20], sw: 1.6 } : { kind, pts: [2, 12, kind === "ground" ? 14 : 30, 12], sw: 1.6 };
   const cv = document.createElement("canvas"); cv.width = 64; cv.height = 48;
@@ -94,7 +94,7 @@ export function previewSVG(kind) {
   return cv.toDataURL();
 }
 
-// Recognise a hand-drawn component from a stroke's points [x, y, p, …].
+// Recognise a hand drawn component from a stroke's points [x, y, p, …]
 export function recognize(P) {
   const pts = []; for (let i = 0; i < P.length; i += 3) pts.push([P[i], P[i + 1]]);
   if (pts.length < 12) return null;

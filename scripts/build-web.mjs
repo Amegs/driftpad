@@ -1,5 +1,5 @@
 // Copies the web app into www/ for the native iPad build and adds Capacitor's
-// small runtime plus the Share and Filesystem plugins (used for the share sheet).
+// small runtime plus the Share and Filesystem plugins (used for the share sheet)
 import { cpSync, rmSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 rmSync("www", { recursive: true, force: true });

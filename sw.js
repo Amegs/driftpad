@@ -1,5 +1,5 @@
-// Offline cache for the app shell. Bump VERSION when files change.
-const VERSION = "driftpad-v7";
+// Offline cache for the app shell --> bump VERSION whenever files change
+const VERSION = "driftpad-v8";
 const FILES = [
   "./", "index.html", "manifest.webmanifest", "css/app.css",
   "js/main.js", "js/home.js", "js/editor.js", "js/geom.js", "js/pdfm.js", "js/db.js", "js/ui.js", "js/share.js", "js/mathx.js", "js/study.js", "js/circuit.js", "js/sync.js",
@@ -19,7 +19,7 @@ self.addEventListener("fetch", e => {
     e.respondWith(fetch(req).then(r => { const copy = r.clone(); caches.open(VERSION).then(c => c.put("index.html", copy)); return r; }).catch(() => caches.match("index.html")));
     return;
   }
-  // cache first, refresh in the background
+  // cache first, then refresh in the background
   e.respondWith(caches.match(req, { ignoreSearch: true }).then(hit => {
     const net = fetch(req).then(r => { if (r.ok) { const copy = r.clone(); caches.open(VERSION).then(c => c.put(req, copy)); } return r; }).catch(() => hit);
     return hit || net;

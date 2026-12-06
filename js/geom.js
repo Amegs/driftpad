@@ -1,11 +1,11 @@
-// Geometry: item transforms, stroke outlines, shape paths, shape recognition, hit tests.
+// Geometry --> item transforms, stroke outlines, shape paths, shape recognition, hit tests
 export const TAU = Math.PI * 2;
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
 // ---- item transforms ----------------------------------------------------
 // Every item has an origin (ox, oy) in world space, a unit u (world units per local unit)
-// and a rotation rot. Its geometry lives in small local coordinates, which keeps
-// rendering precise at any zoom level.
+// and a rotation rot. The geometry itself lives in small local coordinates, which keeps
+// rendering precise at any zoom level
 export function toLocal(it, wx, wy) {
   const dx = wx - it.ox, dy = wy - it.oy, c = Math.cos(-it.rot), s = Math.sin(-it.rot);
   return { x: (dx * c - dy * s) / it.u, y: (dx * s + dy * c) / it.u };
@@ -186,8 +186,8 @@ function frameBox(pts, ang, mx, my) {
   for (const [x, y] of pts) { const dx = x - mx, dy = y - my, u = dx * c - dy * s, v = dx * s + dy * c; x0 = Math.min(x0, u); x1 = Math.max(x1, u); y0 = Math.min(y0, v); y1 = Math.max(y1, v); }
   return { x0, y0, x1, y1 };
 }
-// Returns a shape description in the stroke's local coordinates, or null.
-// {kind, pts} for line/poly, or {kind, cx, cy, w, h, ang} for rect/ellipse.
+// Returns a shape description in the stroke's local coordinates, or null
+// {kind, pts} for line/poly, or {kind, cx, cy, w, h, ang} for rect/ellipse
 export function recognize(P) {
   const pts = []; for (let i = 0; i < P.length; i += 3) pts.push([P[i], P[i + 1]]);
   if (pts.length < 4) return null;
@@ -197,7 +197,7 @@ export function recognize(P) {
   if (gap / len > 0.9) return { kind: "line", pts: [fx, fy, lx, ly] };
   const closed = gap < Math.max(22, len * 0.18);
   if (!closed) {
-    // an open path made of two straight parts → keep as polyline? treat as line only if nearly straight
+    // open path made of two straight parts --> keep as a polyline? only treat it as a line if it's nearly straight
     return null;
   }
   const { mx, my, ang } = pca(pts);
@@ -212,7 +212,7 @@ export function recognize(P) {
   const diag = Math.hypot(a * 2, b * 2);
   let simp = rdp(pts, diag * 0.075);
   if (simp.length > 2 && Math.hypot(simp[0][0] - simp[simp.length - 1][0], simp[0][1] - simp[simp.length - 1][1]) < diag * 0.25) simp = simp.slice(0, -1);
-  // merge corners that are very close
+  // merge corners that are really close together
   const corners = [];
   for (const p of simp) if (!corners.length || Math.hypot(p[0] - corners[corners.length - 1][0], p[1] - corners[corners.length - 1][1]) > diag * 0.12) corners.push(p);
   const cosA = Math.cos(ang), sinA = Math.sin(ang);
@@ -223,7 +223,7 @@ export function recognize(P) {
   }
   if (corners.length === 3) return { kind: "poly", pts: corners.flat() };
   if (corners.length === 4) {
-    // near-right angles → clean rectangle aligned to the stroke's main axis
+    // near right angles --> clean rectangle lined up with the stroke's main axis
     let ok = true;
     for (let i = 0; i < 4; i++) {
       const p0 = corners[(i + 3) % 4], p1 = corners[i], p2 = corners[(i + 1) % 4];
@@ -232,7 +232,7 @@ export function recognize(P) {
       if (Math.abs(cosv) > 0.3) ok = false;
     }
     if (ok) {
-      // angle from the first edge, snapped so near-axis rectangles come out level
+      // angle from the first edge, snapped so rectangles that are almost level come out level
       let e = Math.atan2(corners[1][1] - corners[0][1], corners[1][0] - corners[0][0]);
       e = ((e % (Math.PI / 2)) + Math.PI / 2) % (Math.PI / 2); if (e > Math.PI / 4) e -= Math.PI / 2;
       if (Math.abs(e) < 0.12) e = 0;

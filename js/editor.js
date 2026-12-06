@@ -1,4 +1,4 @@
-// The editor: one engine for infinite canvases and page-based documents (PDFs or notebooks).
+// The editor --> one engine for both infinite canvases and page based documents (PDFs or notebooks)
 import * as db from "./db.js";
 import * as G from "./geom.js";
 import * as pdfm from "./pdfm.js";
@@ -7,7 +7,7 @@ import * as STUDY from "./study.js";
 import * as CIR from "./circuit.js";
 import { $, el, icon, iconBtn, toast, confirmDialog, promptDialog, menu, closeMenu, pickFile, shareFiles, safeName, segmented, modal } from "./ui.js";
 
-// ---------- constants & preferences ----------
+// ---------- constants + preferences ----------
 const FONT = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
 const INK = ["#1D2232", "#2356E4", "#D7343C", "#138654", "#E8890C", "#7146D4"];
 const HLC = ["#FFE14D", "#7CF29A", "#FF8CC6", "#7CD3FF", "#FFB259", "#C9A6FF"];
@@ -127,7 +127,7 @@ const layerOf = it => S.layers.find(l => l.id === it.ly) || S.layers[0];
 const editable = it => { const l = layerOf(it); return !l || (!l.hidden && !l.locked); };
 function layerAlpha(id) { const l = S.layers.find(x => x.id === id); return l && l.opacity != null ? l.opacity : 1; }
 
-// ---------- pages (documents) ----------
+// ---------- pages (documents only) ----------
 function layoutPages(initial) {
   let y = 0; S.pageMap = new Map();
   for (const p of S.pages) { p._x = -p.w / 2; p._y = y; y += p.h + GAP; S.pageMap.set(p.id, p); }
@@ -239,8 +239,8 @@ function frame() {
   if (laser.trails.length) invalidateOverlay();
 }
 
-// Draws background, pages and items for any camera into any 2D context.
-// opts: transparent, pages(false to skip), filter(it), detail(collect detail wants), skip(id), pdfOverride(it)→canvas
+// Draws the background, pages and items for any camera into any 2D context
+// opts --> transparent, pages (false = skip), filter(it), detail (collect detail wants), skip(id), pdfOverride(it) --> canvas
 function renderScene(c, v, o = {}) {
   const { cam, W: vw, H: vh, dpr } = v, cr = Math.cos(cam.r), sr = Math.sin(cam.r);
   const fw = (x, y) => { const dx = (x - cam.cx) * cam.z, dy = (y - cam.cy) * cam.z; return [vw / 2 + dx * cr - dy * sr, vh / 2 + dx * sr + dy * cr]; };
@@ -259,7 +259,7 @@ function renderScene(c, v, o = {}) {
     const px = (x1 - x0) * 0.08, py = (y1 - y0) * 0.08;
     x0 = Math.max(0, x0 - px); y0 = Math.max(0, y0 - py); x1 = Math.min(w, x1 + px); y1 = Math.min(h, y1 + py);
     if (x1 <= x0 || y1 <= y0) return null;
-    const q = Math.max((x1 - x0) / 64, 1e-9); // quantize so tiny pans reuse the render
+    const q = Math.max((x1 - x0) / 64, 1e-9); // quantize the region so tiny pans can reuse the same render
     return { x0: Math.floor(x0 / q) * q, y0: Math.floor(y0 / q) * q, x1: Math.min(w, Math.ceil(x1 / q) * q), y1: Math.min(h, Math.ceil(y1 / q) * q) };
   };
   const drawPdf = (blob, page, rot, w, h, scale, toLocalFn, override) => {
@@ -291,7 +291,7 @@ function renderScene(c, v, o = {}) {
       else drawTemplate(c, p.tpl, p.w, p.h, cam.z);
     }
   }
-  // items: layer by layer (bottom first); inside a layer, pictures/PDF, then highlighter, then everything else
+  // items get drawn layer by layer (bottom first), and inside a layer: pictures/PDF --> highlighter --> everything else
   const lightUnder = S.mode === "doc" || !dark;
   const vis = [];
   for (const it of S.list) {
@@ -321,7 +321,7 @@ function renderScene(c, v, o = {}) {
   c.setTransform(1, 0, 0, 1, 0, 0);
   c.globalAlpha = 1; c.globalCompositeOperation = "source-over";
 }
-// graphite grain for the pencil brush: a small noise tile tinted per colour
+// graphite grain for the pencil brush --> small noise tile, tinted per colour
 const grainCache = new Map();
 function grain(c, col) {
   let p = grainCache.get(col);
@@ -370,7 +370,7 @@ function drawItem(c, it, adapt, lightUnder, alpha = 1, scale = 1) {
     const k = Math.min(maxK, Math.max(0.25, Math.pow(2, Math.round(Math.log2(Math.max(scale, 0.01))))));
     const key = (it._v || 0) + "|" + S.mathVer + "|" + k + "|" + theme.bg;
     if (scale > maxK * 1.05) {
-      // zoomed in further than a cached picture can hold: draw the graph straight onto the page
+      // zoomed in further than a cached picture can hold --> draw the graph straight onto the page
       c.save(); c.beginPath(); roundRectPath(c, 0, 0, it.w, it.h, 14); c.clip();
       try { MX.drawGraph(c, it, S.mathScope, it.w, it.h, scale, theme); } catch (e) { console.warn(e); }
       c.restore();
@@ -595,7 +595,7 @@ function renderOverlay() {
     octx.setLineDash([6, 4]); octx.lineWidth = 1.5; octx.strokeStyle = accent;
     octx.strokeRect(bx.x0, bx.y0, bx.x1 - bx.x0, bx.y1 - bx.y0); octx.setLineDash([]);
     octx.fillStyle = accent; octx.globalAlpha = 0.05; octx.fillRect(bx.x0, bx.y0, bx.x1 - bx.x0, bx.y1 - bx.y0); octx.globalAlpha = 1;
-    // handles: rotate knob (top) and resize (bottom-right)
+    // handles --> rotate knob (top) and resize (bottom right)
     const kx = (bx.x0 + bx.x1) / 2, ky = bx.y0 - 30;
     octx.beginPath(); octx.moveTo(kx, bx.y0); octx.lineTo(kx, ky + 9); octx.stroke();
     for (const [x, y] of [[kx, ky], [bx.x1, bx.y1]]) {
@@ -608,7 +608,7 @@ function renderOverlay() {
     octx.beginPath(); octx.arc(cursor.x, cursor.y, SIZES.eraser[prefs.size.eraser], 0, G.TAU);
     octx.lineWidth = 1.5; octx.strokeStyle = accent; octx.globalAlpha = 0.85; octx.stroke(); octx.globalAlpha = 1;
   }
-  // laser trails fade over ~0.9s
+  // laser trails fade out over about 0.9s
   if (flash) {
     const t = (flash.until - performance.now()) / 1800;
     if (t <= 0) flash = null;
@@ -808,7 +808,7 @@ function addPoint(ev) {
   let p;
   if (a.hasP) p = ev.pressure > 0 ? ev.pressure : 0.35;
   else {
-    // no pressure (mouse/finger): thinner when moving fast, like a real nib
+    // no pressure (mouse/finger) --> thinner when moving fast, kind of like a real nib
     const v = a.raw ? Math.hypot(l.x - a.raw.x, l.y - a.raw.y) / Math.max(1, now - a.raw.t) : 0;
     p = G.clamp(0.72 - v * 0.14, 0.3, 0.72);
   }
@@ -870,7 +870,7 @@ function eraseAlong(p0, p1) {
     for (const it of S.list.slice()) {
       if (!isInk(it) || !editable(it) || (editing && editing.it === it)) continue;
       if (prefs.eraseMode === "hl" && !(it.t === "s" && it.pen === "hl")) continue;
-      const bb = wbox(it); if ((bb.x1 - bb.x0) * S.cam.z < 2 && (bb.y1 - bb.y0) * S.cam.z < 2) continue; // too small to see at this zoom
+      const bb = wbox(it); if ((bb.x1 - bb.x0) * S.cam.z < 2 && (bb.y1 - bb.y0) * S.cam.z < 2) continue; // too small to see at this zoom --> skip it
       if (!G.hitItem(it, x, y, rw, measure, pathFor)) continue;
       hit = true;
       if (prefs.eraseMode === "partial" && it.t === "s") {
@@ -919,7 +919,7 @@ function updateShapeAction(e) {
   } else {
     const x0 = Math.min(0, l.x), y0 = Math.min(0, l.y);
     let w = Math.abs(l.x), h = Math.abs(l.y);
-    if (Math.abs(w - h) < Math.max(w, h) * 0.06) w = h = Math.max(w, h); // gentle snap to square/circle
+    if (Math.abs(w - h) < Math.max(w, h) * 0.06) w = h = Math.max(w, h); // gentle snap to a square/circle
     const o = G.toWorldPt(f, l.x < 0 ? -w : x0, l.y < 0 ? -h : y0);
     a.item = Object.assign(base, { ox: o.x, oy: o.y, w, h });
   }
@@ -1065,7 +1065,7 @@ function tapAt(sx, sy) {
   else { const m = hitMath(w); if (m && prefs.tool !== "eraser") openMath(m, w); }
 }
 
-// two-finger pan / zoom / rotate
+// two finger pan / zoom / rotate
 function graphAtScreen(x, y) { const w = s2w(x, y); let hit = null; for (const it of S.list) if (it.t === "gr" && editable(it) && G.hitItem(it, w.x, w.y, 0, measure, pathFor)) hit = it; return hit; }
 function startGesture() {
   const [a, b] = [...touches.values()];
@@ -1087,7 +1087,7 @@ function updateGraphGesture(g, a, b) {
     const v0 = g.v0, fx = g.ml0.x / it.w, fy = 1 - g.ml0.y / it.h;
     const cx = v0.xmin + (v0.xmax - v0.xmin) * fx, cy = v0.ymin + (v0.ymax - v0.ymin) * fy;
     const w2 = (v0.xmax - v0.xmin) * f, h2 = (v0.ymax - v0.ymin) * f;
-    // keep the point under the fingers under the fingers, and follow two-finger panning
+    // keeps the point under your fingers under your fingers, and follows two finger panning
     const mw = s2w(m.x, m.y), ml = G.toLocal(it, mw.x, mw.y);
     const nx = ml.x / it.w, ny = 1 - ml.y / it.h;
     const xmin = cx - nx * w2, ymin = cy - ny * h2;
@@ -1132,12 +1132,12 @@ function startInertia(v) {
 }
 function startPan(e) { action = { kind: "pan", pointerId: e.pointerId, pointerType: e.pointerType, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, moved: false, samples: [{ x: e.clientX, y: e.clientY, t: performance.now() }] }; }
 
-// two/three-finger tap undo: off by default once a Pencil is used (palms trigger it), stricter when on
+// two/three finger tap undo --> off by default once a Pencil is used (palms were triggering it), and stricter when it's on
 let lastPenHover = 0;
 const tapUndoOn = () => prefs.tapUndo === "on" || (prefs.tapUndo !== "off" && !penSeen);
 function deliberateTap(t) {
-  if (performance.now() - Math.max(penBusyUntil, lastPenHover) < 1500) return false;     // Pencil was just in use
-  if (Math.max(...t.downs) - Math.min(...t.downs) > 140) return false;                  // fingers land together
+  if (performance.now() - Math.max(penBusyUntil, lastPenHover) < 1500) return false;     // Pencil was just in use --> ignore
+  if (Math.max(...t.downs) - Math.min(...t.downs) > 140) return false;                  // both fingers have to land together
   if (performance.now() - t.t > 260) return false;
   for (let i = 0; i < t.pos.length; i++) for (let j = i + 1; j < t.pos.length; j++) { const d = Math.hypot(t.pos[i].x - t.pos[j].x, t.pos[i].y - t.pos[j].y); if (d < 18 || d > 260) return false; }
   return true;
@@ -1155,7 +1155,7 @@ function onDown(e) {
   if (e.pointerType === "touch") {
     const tnow = performance.now();
     if (tnow < penBusyUntil || (action && action.pointerType === "pen")) return;
-    // palm rejection: big contact patches, or the Pencil hovering / just used nearby
+    // palm rejection --> ignore big contact patches, or touches while the Pencil is hovering / was just used nearby
     if ((e.width >= 44 || e.height >= 44) && penSeen) return;
     if (tnow - lastPenHover < 500) return;
     if (rulerG || (!gesture && !touches.size && guideAt(e.clientX, e.clientY))) { rulerTouchDown(e); return; }
@@ -1197,7 +1197,7 @@ function onMove(e) {
       action.samples.push({ x: e.clientX, y: e.clientY, t: performance.now() }); if (action.samples.length > 8) action.samples.shift();
       return;
     }
-    if (e.pointerType === "pen" && e.buttons === 0) return; // Pencil hovering
+    if (e.pointerType === "pen" && e.buttons === 0) return; // Pencil hovering --> don't draw
     moveAction(e);
   }
 }
@@ -1463,7 +1463,7 @@ function goToPage(i) {
 }
 
 // ---------- export ----------
-const MAX_AREA = 16e6; // iPad Safari's canvas limit is ~16.7 megapixels
+const MAX_AREA = 16e6; // iPad Safari's canvas limit is about 16.7 megapixels
 const Q = {
   view: { standard: 1, high: 2, max: 4 },
   whole: { standard: 2048, high: 4096, max: 8192 },
@@ -1486,7 +1486,7 @@ async function rasterPage(p, k, withItems = true) {
   }
   return c;
 }
-// Sharp PDF renders for exactly what a given view shows (pages in documents, PDF items on canvases).
+// Sharp PDF renders for exactly what a given view shows (pages in documents, PDF items on canvases)
 async function pdfOverrides(v) {
   const { cam, W: vw, H: vh, dpr } = v, cr = Math.cos(cam.r), sr = Math.sin(cam.r), map = new Map();
   const inv = (sx, sy) => { const dx = (sx - vw / 2) / cam.z, dy = (sy - vh / 2) / cam.z; return [cam.cx + dx * cr + dy * sr, cam.cy - dx * sr + dy * cr]; };
@@ -1528,11 +1528,11 @@ async function renderWholeExport(q, transparent) {
   const over = await pdfOverrides(v);
   const c = document.createElement("canvas"); c.width = v.W; c.height = v.H;
   renderScene(c.getContext("2d"), v, { transparent, plain: true, pdfOverride: k2 => over.get(k2) });
-  // PDF page size: long side 1190pt (A3-ish), keeps proportions
+  // PDF page size --> long side 1190pt (about A3), keeps the proportions
   const f = 1190 / Math.max(v.W, v.H);
   return { c, w: v.W * f, h: v.H * f };
 }
-async function imagesToPdf(list, q) { // list: [{c, w, h}] → Blob
+async function imagesToPdf(list, q) { // list = [{c, w, h}] --> Blob
   const { PDFDocument } = window.PDFLib, out = await PDFDocument.create();
   for (const { c, w, h } of list) {
     const img = q === "max" ? await out.embedPng(await canvasBytes(c, "image/png")) : await out.embedJpg(await canvasBytes(c, "image/jpeg", Q.jpg[q]));
@@ -1548,7 +1548,7 @@ async function docPdf(pages, q) {
       let s = src.get(p.blob);
       if (!s) { const rec = await db.get("blobs", p.blob); s = await PDFDocument.load(rec.data.slice(0), { ignoreEncryption: true }); src.set(p.blob, s); }
       if (s.getPage(p.index).getRotation().angle % 360 === 0) {
-        // keep the original page (sharp, searchable text) and lay the notes on top
+        // keep the original page (sharp + searchable text) and just put the notes on top
         const [cp] = await out.copyPages(s, [p.index]); out.addPage(cp);
         if (S.list.some(it => it.pg === p.id && !(layerOf(it) || {}).hidden)) {
           const layer = document.createElement("canvas"); layer.width = Math.round(p.w * k); layer.height = Math.round(p.h * k);
@@ -1583,7 +1583,7 @@ async function doExport({ fmt, scope, q, transparent }) {
       if (!r) { toast("There's nothing to export yet."); return; }
       if (fmt === "pdf") files = [{ blob: await imagesToPdf([r], q), name: base + ".pdf" }];
       else {
-        if (fmt === "jpg" && !tp) { /* JPG has no transparency: paper colour is already painted */ }
+        if (fmt === "jpg" && !tp) { /* JPG has no transparency --> the paper colour is already painted in */ }
         files = [{ blob: await canvasBlob(r.c, type, Q.jpg[q]), name: `${base}${scope === "view" ? " (view)" : ""}.${ext}` }];
       }
       r.c.width = r.c.height = 0;
@@ -1691,14 +1691,14 @@ function updateToolButtons() {
     more.classList.toggle("guides-on", !mt && (ruler.on || prot.on));
   }
 }
-// keep the options strip and side panels just under the toolbar, however it wraps
+// keeps the options strip and side panels right under the toolbar, even when it wraps
 function placeHud() {
   const top = $("#hudTop"); if (!top || !isOpen) return;
   const y = top.getBoundingClientRect().bottom + 8;
   const below = y + ($("#eOpts").hidden || !$("#eOpts").childElementCount ? 0 : 54);
   $("#eOpts").style.top = y + "px"; $("#ePages").style.top = below + "px"; $("#graphPanel").style.top = below + "px";
 }
-// Quick switch: Apple doesn't let web apps see the Pencil's double-tap, so this button does its job
+// Quick switch --> Apple doesn't let web apps see the Pencil's double tap, so this button does that job instead
 let prevTool = null;
 const QUICK = [["eraser", "Eraser"], ["hl", "Highlighter"], ["lasso", "Select"], ["last", "Previous tool"]];
 const toolIcon = t => (t === "shape" ? "shapes" : t);
@@ -1839,9 +1839,9 @@ function updatePageIndicator() {
 }
 function updateTitle() { $("#eTitle").textContent = node.name; }
 
-// ---------- ruler & protractor ----------
-// Straight edges in screen space: move with one finger, twist with two.
-// Strokes along the ruler's edge come out straight; strokes from the protractor's centre snap to whole degrees.
+// ---------- ruler + protractor ----------
+// Straight edges in screen space --> move with one finger, twist with two
+// Strokes along the ruler's edge come out straight, and strokes from the protractor's centre snap to whole degrees
 const ruler = { kind: "ruler", on: false, placed: false, x: 0, y: 0, a: 0 };
 const prot = { kind: "prot", on: false, placed: false, x: 0, y: 0, a: 0, R: 170 };
 const RT = 78;
@@ -2447,7 +2447,7 @@ async function askTutor() {
   finally { $("#mtSend").disabled = false; positionMathCard(); }
 }
 
-// Picture + question to the AI service (used to read handwriting for search).
+// Picture + question --> AI service (used to read handwriting for search)
 async function callVision(prompt, dataUrl) {
   const c = aiConf();
   if (!navigator.onLine) throw new Error("Reading handwriting needs internet.");
@@ -2472,7 +2472,7 @@ async function callVision(prompt, dataUrl) {
   return (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || "";
 }
 
-// ---------- pen presets & pen types ----------
+// ---------- pen presets + pen types ----------
 const presetMatches = p => prefs.tool === p.tool && (p.tool === "hl" || prefs.pen === p.pen) && prefs.color[p.tool].toLowerCase() === p.col.toLowerCase() && prefs.size[p.tool] === p.size;
 function presetRow() {
   const wrap = el("div", { class: "presets" });
@@ -2528,7 +2528,7 @@ function openMoreTools(anchor) {
   pop.style.top = (r.bottom + 10) + "px"; pop.style.left = G.clamp(r.left + r.width / 2 - pr.width / 2, 8, W - pr.width - 8) + "px";
 }
 
-// ---------- paper & templates ----------
+// ---------- paper + templates ----------
 function paperPreview(kind, dark) {
   const c = dark ? "rgba(255,255,255,.35)" : "#AEB6C4", bg = dark ? "#2B303B" : "#fff";
   const lines = { dots: [...Array(16)].map((_, i) => `<circle cx="${6 + (i % 4) * 9}" cy="${6 + Math.floor(i / 4) * 7}" r=".9" fill="${c}"/>`).join(""),
@@ -2581,7 +2581,7 @@ function togglePop(id, anchor, build) {
   return pop;
 }
 
-// ---------- bookmarks & going back ----------
+// ---------- bookmarks + going back ----------
 const viewHist = []; let lastSettled = null, settleTimer = 0;
 const camCopy = () => ({ cx: S.cam.cx, cy: S.cam.cy, z: S.cam.z, r: S.cam.r });
 function sameView(a, b) { return Math.abs(Math.log(a.z / b.z)) < 0.25 && Math.hypot(a.cx - b.cx, a.cy - b.cy) * Math.min(a.z, b.z) < Math.min(W, H) * 0.3; }
@@ -2591,7 +2591,7 @@ function pushView(c) {
   if (top && sameView(top, c)) return;
   viewHist.push(c); if (viewHist.length > 60) viewHist.shift(); updateBackBtn();
 }
-// remember big jumps (large zoom changes or long pans) automatically, so you can always go back
+// remembers big jumps (large zoom changes or long pans) automatically, so you can always go back
 function noteCamSettled() {
   clearTimeout(settleTimer);
   settleTimer = setTimeout(() => {
@@ -2729,7 +2729,7 @@ function renderHistory() {
   pop.append(el("h3", { text: "Undo history" }));
   const list = el("div", { class: "hist-list" });
   const row = (label, sub, cls, fn) => list.append(el("button", { class: "hist-row " + cls, onclick: fn }, el("strong", { text: label }), el("small", { text: sub })));
-  // redo entries (not applied), the most distant first
+  // redo entries (not applied yet), the most distant one first
   for (let i = 0; i < S.redo.length; i++) { const op = S.redo[i], steps = S.redo.length - i; row(op.label || describeOp(op), "undone · tap to redo", "undone", () => { for (let k = 0; k < steps; k++) redo(); renderHistory(); }); }
   list.append(el("div", { class: "hist-now", text: "You are here" }));
   for (let i = S.undo.length - 1; i >= 0; i--) { const op = S.undo[i], steps = S.undo.length - 1 - i; row(op.label || describeOp(op), (op.time ? ago(op.time) : "") + (steps ? ` · tap to go back ${steps} step${steps === 1 ? "" : "s"}` : ""), "done", () => { for (let k = 0; k < steps; k++) undo(); renderHistory(); }); }
@@ -2906,7 +2906,7 @@ async function readHandwriting(btn, status) {
   if (!aiReady()) { if (!(await openAiSetup())) return; }
   const clusters = strokeClusters(), known = new Set(S.hw.map(h => h.sig));
   const todo = clusters.filter(c => !known.has(c.sig));
-  // forget areas that no longer exist
+  // forget the areas that don't exist anymore
   const live = new Set(clusters.map(c => c.sig)); S.hw = S.hw.filter(h => live.has(h.sig));
   if (!todo.length) { status.textContent = "All handwriting here has been read already."; markDirty(); return; }
   btn.disabled = true;
@@ -2926,7 +2926,7 @@ async function readHandwriting(btn, status) {
       const box = c.pg ? (() => { const p = S.pageMap.get(c.pg); return { x0: b.x0 - p._x, y0: b.y0 - p._y, x1: b.x1 - p._x, y1: b.y1 - p._y }; })() : b;
       if (text) S.hw.push({ sig: c.sig, text, box, pg: c.pg });
       done++;
-      if (done < todo.length && aiConf().provider === "gemini") await new Promise(r => setTimeout(r, 4200)); // stay under free per-minute limits
+      if (done < todo.length && aiConf().provider === "gemini") await new Promise(r => setTimeout(r, 4200)); // wait between calls --> stays under the free per minute limits
     }
     status.textContent = `Read ${done} handwriting area${done === 1 ? "" : "s"}. They're searchable now, here and from the library.`;
   } catch (e) {
@@ -3008,7 +3008,7 @@ function resize() {
   DPR = Math.min(window.devicePixelRatio || 1, 3);
   const oldW = W;
   W = window.innerWidth; H = window.innerHeight;
-  // documents keep the same page-to-screen width when the iPad rotates
+  // documents keep the same page to screen width when the iPad rotates
   if (S.mode === "doc" && oldW && oldW !== W) S.cam.z *= W / oldW;
   for (const c of [cv, ov]) { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
   camUpdated();

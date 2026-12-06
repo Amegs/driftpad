@@ -1,5 +1,5 @@
-// .driftpad files: a whole canvas or notebook (with its PDFs and pictures) in one file
-// that another Driftpad user can open and keep editing.
+// .driftpad files --> a whole canvas or notebook (with its PDFs and pictures) in one file
+// that another Driftpad user can open and keep editing
 import * as db from "./db.js";
 
 function toB64(buf) {

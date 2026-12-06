@@ -1,4 +1,4 @@
-// Shared UI: icons, dialogs, popover menus, toasts, file picking and sharing.
+// Shared UI --> icons, dialogs, popover menus, toasts, file picking and sharing
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
@@ -17,7 +17,7 @@ export function el(tag, attrs = {}, ...children) {
   return e;
 }
 
-// Stroke icons (24×24). Trusted constants only.
+// Stroke icons (24×24), trusted constants only
 const P = {
   back: '<path d="M15 5l-7 7 7 7"/>',
   undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
@@ -153,7 +153,7 @@ export function promptDialog({ title, value = "", ok = "Save", placeholder = "" 
     setTimeout(() => { inp.focus(); inp.select(); }, 40);
   });
 }
-// options: [{value, label, desc, icon}]
+// options = [{value, label, desc, icon}]
 export function choiceDialog({ title, body, options }) {
   return modal((box, done) => {
     box.append(el("h2", { text: title }));
@@ -165,7 +165,7 @@ export function choiceDialog({ title, body, options }) {
     box.append(list, el("div", { class: "actions" }, el("button", { class: "btn", text: "Cancel", onclick: () => done(null) })));
   });
 }
-// segmented control helper: returns {node, value()}
+// segmented control helper --> returns {node, value()}
 export function segmented(id, options, value, onChange) {
   let cur = value;
   const node = el("div", { class: "seg", id, role: "radiogroup" });
@@ -178,7 +178,7 @@ export function segmented(id, options, value, onChange) {
 // ---- popover menu ------------------------------------------------------------------
 let openMenu = null;
 export function closeMenu() { if (openMenu) { openMenu.remove(); openMenu = null; } }
-// items: [{label, icon, danger, action, disabled}] or "sep"
+// items = [{label, icon, danger, action, disabled}] or "sep"
 export function menu(anchor, items, opts = {}) {
   closeMenu();
   const m = el("div", { class: "menu", role: "menu" });
@@ -212,8 +212,8 @@ export const isNative = () => !!(window.Capacitor && window.Capacitor.isNativePl
 function blobToBase64(blob) {
   return new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(String(r.result).split(",")[1] || ""); r.onerror = () => reject(r.error); r.readAsDataURL(blob); });
 }
-// Share one or more files: iPad share sheet (AirDrop, Files, Mail, Messages…), or download as a fallback.
-// files: [{ blob, name }]
+// Share one or more files --> iPad share sheet (AirDrop, Files, Mail, Messages…), or a download if that's not available
+// files = [{ blob, name }]
 export async function shareFiles(files) {
   if (!files.length) return false;
   if (isNative()) {
@@ -225,7 +225,7 @@ export async function shareFiles(files) {
       uris.push(res.uri);
     }
     try { await Share.share({ title: files[0].name, files: uris }); return true; }
-    catch (e) { return false; } // closed the share sheet
+    catch (e) { return false; } // closed the share sheet --> not an error
   }
   const list = files.map(f => new File([f.blob], f.name, { type: f.blob.type || "application/octet-stream" }));
   try {

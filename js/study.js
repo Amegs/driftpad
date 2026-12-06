@@ -1,4 +1,4 @@
-// Flashcards: cards made from lassoed notes, reviewed with spaced repetition (SM-2).
+// Flashcards --> cards made from lassoed notes, reviewed with spaced repetition (SM-2)
 import * as db from "./db.js";
 import { $, el, icon, toast } from "./ui.js";
 
@@ -11,7 +11,7 @@ export async function addCard(nodeId, frontBlob, backBlob) {
   return card;
 }
 export async function deleteCardsOf(nodeId) { for (const c of await cardsFor(nodeId)) await db.del("cards", c.id); }
-// SM-2: grade 0 again, 1 hard, 2 good, 3 easy
+// SM-2 grades --> 0 again, 1 hard, 2 good, 3 easy
 export function schedule(card, grade) {
   const q = [1, 3, 4, 5][grade];
   card.updated = Date.now();
@@ -32,7 +32,7 @@ async function blobURL(id) {
   return URL.createObjectURL(new Blob([rec.data], { type: rec.type || "image/png" }));
 }
 
-// Full-screen review session. cards: array (already due). names: Map(nodeId → notebook name)
+// Full screen review session. cards = array (already due), names = Map(nodeId → notebook name)
 export async function review(cards, names = new Map(), onDone) {
   if (!cards.length) { toast("No cards are due. Nice work!"); return; }
   const ov = el("div", { class: "study", role: "dialog", "aria-label": "Study" });

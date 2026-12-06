@@ -1,5 +1,5 @@
-/* Driftpad — quiet, paper-first iPad notes.
-   Neutral greys with a single ink-blue accent; floating frosted pills; system type. */
+/* Driftpad --> quiet, paper first iPad notes
+   Neutral greys with one ink blue accent, floating frosted pills, system type */
 :root {
   --bg: #F4F5F7; --surface: #FFFFFF; --surface-2: #F0F1F4; --chrome: rgba(255,255,255,.88);
   --line: rgba(20,24,35,.09); --line-2: rgba(20,24,35,.06);
@@ -298,7 +298,7 @@ body.editing { overflow: hidden; position: fixed; inset: 0; }
 
 #ted.note { white-space: pre-wrap; border: 0; background: transparent; caret-color: #26272B; overflow: auto; line-height: 1.35; }
 
-/* focus mode: chrome steps back while you write */
+/* focus mode --> the toolbars fade while you write */
 #editor .hud-top, #editor .eopts, #editor .ezoom, #editor .pageind { transition: opacity .35s ease; }
 #editor.inking .hud-top, #editor.inking .eopts, #editor.inking .ezoom, #editor.inking .pageind { opacity: .22; }
 
@@ -365,7 +365,7 @@ body.editing { overflow: hidden; position: fixed; inset: 0; }
 .btn.small.primary { background: var(--invert-bg); color: var(--invert-fg); padding: 0 14px; }
 .btn.small.primary:hover { background: var(--invert-bg); opacity: .88; }
 
-/* quick switch: stands in for Apple Pencil double-tap */
+/* quick switch --> stands in for the Apple Pencil double tap */
 .qswitch { position: absolute; z-index: 9; left: max(12px, env(safe-area-inset-left)); bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
   width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; padding: 0; color: var(--fg); -webkit-touch-callout: none; user-select: none; transition: transform .12s; }
 .qswitch:active { transform: scale(.92); }
@@ -373,7 +373,7 @@ body.editing { overflow: hidden; position: fixed; inset: 0; }
 .qswitch:not([hidden]) ~ .pageind { left: calc(max(12px, env(safe-area-inset-left)) + 62px); }
 #editor.inking .qswitch { opacity: .22; transition: opacity .35s ease; }
 
-/* tags & favourites */
+/* tags + favourites */
 .chip-sep { width: 1px; height: 20px; background: var(--line); align-self: center; margin: 0 4px; }
 .chip.tag { font-weight: 600; }
 .fav-badge { position: absolute; top: 8px; right: 8px; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.92); color: #E0A100; box-shadow: 0 1px 4px rgba(0,0,0,.15); }

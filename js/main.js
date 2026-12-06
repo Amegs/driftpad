@@ -14,7 +14,7 @@ boot().catch(e => {
   if (n) { n.hidden = false; n.textContent = "Driftpad couldn't start: " + (e && e.message ? e.message : e) + ". Try closing and reopening the app."; }
 });
 
-// offline support
+// offline support --> caches the app so it still opens without wifi
 const native = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 if ("serviceWorker" in navigator && location.protocol !== "file:" && !native) {
   window.addEventListener("load", () => {

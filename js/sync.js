@@ -1,4 +1,4 @@
-// One-file library backups, and optional sync through the user's own Dropbox (app folder).
+// One file library backups, plus optional sync through the user's own Dropbox (app folder)
 import * as db from "./db.js";
 
 const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (_) { return d; } };
@@ -37,7 +37,7 @@ export async function importLibrary(file) {
   return { added, updated, kept };
 }
 
-// ---------- Dropbox (PKCE, no redirect: the user pastes the code Dropbox shows) ----------
+// ---------- Dropbox (PKCE, no redirect --> the user pastes the code Dropbox shows) ----------
 const API = "https://api.dropboxapi.com", CONTENT = "https://content.dropboxapi.com";
 export const dbx = {
   key: () => lsGet("dp2:dbxKey", ""),
@@ -117,7 +117,7 @@ async function runSync(onProgress) {
       await db.put("nodes", theirs); pulled++;
     }
   }
-  // flashcards: keep the most recently reviewed copy of each
+  // flashcards --> keep the most recently reviewed copy of each one
   say("Syncing flashcards…");
   const remoteCards = (await dlJSON("/cards.json")) || [], localCards = await db.all("cards");
   const merged = new Map(remoteCards.filter(c => !man.deleted[c.node]).map(c => [c.id, c]));

@@ -1,4 +1,4 @@
-// Library: folders, canvases, notebooks and imported PDFs.
+// Library = folders, canvases, notebooks and imported PDFs
 import * as db from "./db.js";
 import { $, el, icon, iconBtn, toast, confirmDialog, promptDialog, choiceDialog, modal, menu, pickFile, segmented, shareFiles, safeName, isNative } from "./ui.js";
 import * as editor from "./editor.js";
@@ -38,7 +38,7 @@ function sorted(list) {
 }
 
 function render() {
-  // breadcrumbs
+  // breadcrumbs --> Library > folder > subfolder
   const crumbs = $("#hCrumbs"); crumbs.innerHTML = "";
   const trail = folder ? pathOf(folder) : [];
   const crumb = (label, id, last) => el("button", { class: "crumb" + (last ? " on" : ""), onclick: () => { folder = id; query = ""; $("#hSearch").value = ""; render(); } , text: label });
@@ -52,7 +52,7 @@ function render() {
   const tags = allTags();
   if (tags.length) { chips.append(el("span", { class: "chip-sep" })); for (const t of tags) chips.append(el("button", { class: "chip tag", "aria-pressed": String(filter === "tag:" + t), text: "# " + t, onclick: () => { filter = filter === "tag:" + t ? "all" : "tag:" + t; render(); } })); }
 
-  // recents
+  // recents --> last 8 files you opened
   const recent = $("#hRecent"); recent.innerHTML = "";
   if (!folder && !query && filter === "all") {
     const files = nodes.filter(n => n.type !== "folder").sort((a, b) => (b.opened || b.updated || 0) - (a.opened || a.updated || 0)).slice(0, 8);
@@ -121,7 +121,7 @@ function card(n, compact) {
       more));
   c.addEventListener("click", () => openNode(n));
   c.addEventListener("keydown", e => { if (e.key === "Enter") openNode(n); });
-  // long press opens the menu, like the iPad home screen
+  // long press --> opens the menu, same as on the iPad home screen
   let lp = 0;
   c.addEventListener("pointerdown", e => { if (e.pointerType === "mouse") return; lp = setTimeout(() => { lp = -1; cardMenu(n, more); }, 550); });
   const cancel = () => { if (lp > 0) clearTimeout(lp); };
@@ -416,7 +416,7 @@ export function initHome() {
   ], { align: "right" }));
   const s = $("#hSearch");
   s.addEventListener("input", () => { query = s.value.trim(); render(); });
-  // install hint for Safari (not yet on the home screen)
+  // install hint for Safari --> only shows if the app isn't on the home screen yet
   const standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone;
   const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   let dismissed = false; try { dismissed = localStorage.getItem("dp2:installHint") === "1"; } catch (_) {}

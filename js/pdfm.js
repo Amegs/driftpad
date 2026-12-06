@@ -1,5 +1,5 @@
-// PDF loading and page rendering with a resolution ladder plus a sharp "detail" pass,
-// so slides stay crisp at any zoom level.
+// PDF loading and page rendering --> resolution ladder plus a sharp "detail" pass,
+// so the slides stay crisp at any zoom level
 import * as db from "./db.js";
 
 const lib = () => window.pdfjsLib;
@@ -26,7 +26,7 @@ export function loadDoc(blobId) {
   return docs.get(blobId);
 }
 
-// Read a PDF the user picked: returns page sizes (in PDF points, rotation applied).
+// Read a PDF the user picked --> returns the page sizes (in PDF points, rotation applied)
 export async function inspect(buffer) {
   init();
   const pdf = await lib().getDocument({ data: new Uint8Array(buffer.slice(0)), isEvalSupported: false }).promise;
@@ -43,7 +43,7 @@ let onUpdate = () => {};
 export function setUpdateHandler(fn) { onUpdate = fn; }
 
 const MAX_DIM = 4096, MAX_PIXELS = 36e6;
-const cache = new Map(); // key -> {canvas, level, used}
+const cache = new Map(); // key --> {canvas, level, used}
 let pixels = 0;
 const queue = []; let active = 0;
 const pending = new Set();
@@ -67,7 +67,7 @@ async function renderJob(blob, page, rot, scale, region) {
 
 function pump() {
   while (active < 2 && queue.length) {
-    // most recently requested first: that's what's on screen now
+    // most recently requested first, because that's what's on screen now
     const job = queue.pop();
     active++;
     job.run().catch(() => {}).finally(() => { active--; pump(); });
@@ -77,7 +77,7 @@ function enqueue(id, run) {
   if (pending.has(id)) return;
   pending.add(id);
   queue.push({ id, run: () => run().finally(() => pending.delete(id)) });
-  // drop the oldest requests when scrolling fast; they'll be asked for again if still visible
+  // drop the oldest requests when scrolling fast, they'll get asked for again if they're still visible
   while (queue.length > 24) { const old = queue.shift(); pending.delete(old.id); }
   pump();
 }
@@ -99,8 +99,8 @@ export function levelFor(w, h, scale) {
   return Math.min(Math.max(L, 1 / 16), maxL);
 }
 
-// Best bitmap available now for this page; schedules a better one if needed.
-// w,h: page size in points (rotation applied). scale: device pixels per point.
+// Best bitmap available right now for this page, and schedules a better one if needed
+// w,h = page size in points (rotation applied), scale = device pixels per point
 export function bitmap(blob, page, rot, w, h, scale) {
   const bk = baseKey(blob, page, rot), L = levelFor(w, h, scale), key = bk + "@" + L;
   const now = performance.now();
@@ -118,7 +118,7 @@ export function bitmap(blob, page, rot, w, h, scale) {
 }
 export function maxLevel(w, h) { return MAX_DIM / Math.max(w, h); }
 
-// Sharp render of only the visible part of a page, for zoom levels beyond the ladder.
+// Sharp render of only the visible part of a page --> for zoom levels past the ladder
 const details = new Map();
 export function detail(blob, page, rot) { const d = details.get(baseKey(blob, page, rot)); if (d) d.used = performance.now(); return d && d.canvas ? d : null; }
 export function requestDetail(blob, page, rot, region, scale) {
@@ -135,7 +135,7 @@ export function requestDetail(blob, page, rot, region, scale) {
 }
 export function dropDetails() { for (const d of details.values()) { if (d.canvas) d.canvas.width = d.canvas.height = 0; } details.clear(); }
 
-// One-off render (thumbnails, export).
+// One off render (thumbnails, export)
 export function renderPage(blob, page, rot, scale) { return renderJob(blob, page, rot, scale); }
 export function renderRegion(blob, page, rot, scale, region) { return renderJob(blob, page, rot, scale, region); }
 export async function pageCount(blob) { return (await loadDoc(blob)).numPages; }

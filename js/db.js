@@ -1,4 +1,4 @@
-// IndexedDB storage: library tree (nodes), file contents, and binary blobs (PDFs, images).
+// IndexedDB storage --> library tree (nodes), file contents, and binary blobs (PDFs, images)
 const DB_NAME = "driftpad", VERSION = 2;
 let dbp = null;
 
@@ -40,13 +40,13 @@ export const keys = (store) => run(store, "readonly", s => s.getAllKeys());
 
 export const uid = (p = "") => p + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-5);
 
-// Ask Safari to keep our data (home-screen apps are normally exempt from eviction anyway).
+// Ask Safari to keep our data (home screen apps are normally exempt from eviction anyway)
 export async function persist() {
   try { if (navigator.storage && navigator.storage.persist) return await navigator.storage.persist(); } catch (_) {}
   return false;
 }
 
-// Delete blobs that no file references any more.
+// Delete the blobs that no file uses anymore
 export async function collectGarbage() {
   try {
     const [contents, blobKeys, cards] = await Promise.all([all("content"), keys("blobs"), all("cards")]);

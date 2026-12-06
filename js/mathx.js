@@ -1,10 +1,10 @@
-// Math engine: evaluates math blocks (variables, functions, units, matrices), solves equations
-// and systems, checks each step against the one above, fits curves and plots graphs.
-// Runs fully offline on top of math.js.
+// Math engine --> evaluates math blocks (variables, functions, units, matrices), solves equations
+// and systems, checks each step against the one above, fits curves and plots graphs
+// Runs fully offline on top of math.js
 const M = () => window.math;
 export const ready = () => !!window.math;
 
-// ---------- input normalisation (handwriting via Scribble and the math keyboard) ----------
+// ---------- input normalisation (handwriting via Scribble + the math keyboard) ----------
 const SUP = { "⁰": "0", "¹": "1", "²": "2", "³": "3", "⁴": "4", "⁵": "5", "⁶": "6", "⁷": "7", "⁸": "8", "⁹": "9", "⁺": "+", "⁻": "-", "ⁿ": "n", "ˣ": "x", "ʸ": "y" };
 const FNS = "sin|cos|tan|sec|csc|cot|asin|acos|atan|arcsin|arccos|arctan|sinh|cosh|tanh|ln|log|exp|sqrt|abs";
 export function normalize(src) {
@@ -14,14 +14,14 @@ export function normalize(src) {
     .replace(/√\s*\(/g, "sqrt(").replace(/√\s*([a-zA-Z0-9.]+)/g, "sqrt($1)").replace(/∛\s*\(/g, "cbrt(")
     .replace(/°/g, " deg").replace(/∫/g, "integral").replace(/\barc(sin|cos|tan)\b/g, "a$1")
     .replace(/Ω/g, "ohm").replace(/[µμ](?=[a-zA-Z])/g, "u").replace(/ε0|ε₀/g, "eps0").replace(/[μµ]0|[μµ]₀/g, "mu0");
-  // parallel resistors: R1 ∥ R2 (or ||) → par(R1, R2)
+  // parallel resistors --> R1 ∥ R2 (or ||) becomes par(R1, R2)
   for (let k = 0; k < 6 && /∥|\|\|/.test(s); k++) s = s.replace(/([\w.]+(?:\s+[a-zA-Z]+\b)?)\s*(?:∥|\|\|)\s*([\w.]+(?:\s+[a-zA-Z]+\b)?)/, "par($1, $2)");
   s = s.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿˣʸ]+/g, m => "^(" + [...m].map(c => SUP[c]).join("") + ")");
   s = s.replace(new RegExp(`\\b(${FNS})\\s+([a-zA-Z0-9.]+(?:\\^[a-zA-Z0-9.]+)?)`, "g"), "$1($2)");
   s = s.replace(/\blog\s*\(/g, "log10(").replace(/\bln\s*\(/g, "log(");
   return s;
 }
-// Pretty display for the canvas: superscripts, √, ·, π …
+// Pretty display for the canvas --> superscripts, √, ·, π …
 const TO_SUP = { "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹", "+": "⁺", "-": "⁻", "n": "ⁿ", "x": "ˣ", "y": "ʸ", "i": "ⁱ" };
 export function pretty(src) {
   let s = String(src || "");
@@ -34,7 +34,7 @@ export function pretty(src) {
 }
 
 // ---------- parsing helpers ----------
-function topLevelSplit(s, seps) { // split on separators outside brackets
+function topLevelSplit(s, seps) { // split on separators that are outside brackets
   const out = []; let depth = 0, cur = "";
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
@@ -108,7 +108,7 @@ export function fmt(v) {
   return String(v);
 }
 
-// ---------- extra functions available in blocks ----------
+// ---------- extra functions you can use in blocks ----------
 let installed = false;
 function install() {
   if (installed || !ready()) return; installed = true;
@@ -173,7 +173,7 @@ export function realRoots(f) {
         if (y === 0) add(x);
         else if ((py < 0) !== (y < 0)) add(bisect(px, x, py));
         else if (i > 1) {
-          // touching zero (double roots like (x−1)²)
+          // touching zero --> double roots like (x−1)²
           const xm = (px + x) / 2, ym = f(xm);
           if (Math.abs(ym) < Math.abs(py) && Math.abs(ym) < Math.abs(y) && Math.abs(ym) < 1e-3) {
             let a = px, b = x; for (let k = 0; k < 80; k++) { const m1 = a + (b - a) / 3, m2 = b - (b - a) / 3; if (Math.abs(f(m1)) < Math.abs(f(m2))) b = m2; else a = m1; }
@@ -191,7 +191,7 @@ function solveSystem(eqs, vars, scope) {
   const fs = eqs.map(e => { const c = M().parse(`(${e.lhs}) - (${e.rhs})`).compile(); return vals => { const sc = new Map(scope); vars.forEach((v, i) => sc.set(v, vals[i])); const r = c.evaluate(sc); return typeof r === "number" ? r : NaN; }; });
   const n = vars.length, z = new Array(n).fill(0);
   const A = fs.map(f => vars.map((_, j) => { const e = z.slice(); e[j] = 1; return f(e) - f(z); })), b = fs.map(f => -f(z));
-  // check the system really is linear
+  // check that the system really is linear
   for (let t = 0; t < 3; t++) {
     const r = vars.map(() => Math.random() * 4 - 2);
     for (let i = 0; i < fs.length; i++) { const lin = A[i].reduce((s, a, j) => s + a * r[j], 0) - b[i]; if (Math.abs(lin - fs[i](r)) > 1e-7 * (1 + Math.abs(lin))) return null; }
@@ -220,7 +220,7 @@ function sameEquation(e1, e2, scope) {
     const r1 = realRoots(compileF(`(${e1.lhs})-(${e1.rhs})`, v, scope)), r2 = realRoots(compileF(`(${e2.lhs})-(${e2.rhs})`, v, scope));
     return r1.length === r2.length && r1.every((r, i) => Math.abs(r - r2[i]) < 1e-6 * (1 + Math.abs(r)));
   }
-  // same solution set if the two "lhs − rhs" differ only by a constant factor
+  // same solution set if the two "lhs − rhs" only differ by a constant factor
   const c1 = M().parse(`(${e1.lhs})-(${e1.rhs})`).compile(), c2 = M().parse(`(${e2.lhs})-(${e2.rhs})`).compile();
   let ratio = null, good = 0;
   for (const p of samples(vars, 9)) {
@@ -231,7 +231,7 @@ function sameEquation(e1, e2, scope) {
   }
   return good >= 3 && ratio !== 0 ? true : null;
 }
-// a ✗ for multi-variable lines is too often a separate equation (a system), so stay quiet instead
+// a ✗ on multi variable lines is too often just a separate equation (a system), so stay quiet instead
 function stepVerdict(prev, a, scope) {
   const vars = new Set([...freeSymbols(prev.lhs, scope), ...freeSymbols(prev.rhs, scope), ...freeSymbols(a.lhs, scope), ...freeSymbols(a.rhs, scope)]);
   const ok = sameEquation(prev, a, scope);
@@ -241,7 +241,7 @@ function stepVerdict(prev, a, scope) {
 
 // ---------- "why is this step wrong?" hints (offline) ----------
 const nice = x => fmtNum(Math.abs(x - Math.round(x)) < 1e-9 ? Math.round(x) : x).replace(/ ≈.*$/, "");
-function topTerms(expr) { // split a sum into signed terms
+function topTerms(expr) { // split a sum into its signed terms
   const out = []; let depth = 0, cur = "", sign = "+";
   const s = expr.trim();
   for (let i = 0; i < s.length; i++) {
@@ -262,7 +262,7 @@ function exprHint(a, b, scope) {
   const same = arr => arr.every(v => Math.abs(v - arr[0]) < 1e-7 * (1 + Math.abs(arr[0])));
   const diff = vb.map((y, i) => y - va[i]), ratio = vb.map((y, i) => Math.abs(va[i]) > 1e-12 ? y / va[i] : NaN);
   if (same(ratio) && Math.abs(ratio[0] + 1) < 1e-7) return "The sign of the whole expression flipped.";
-  // one term with the wrong sign: b = a − 2·term
+  // one term with the wrong sign --> b = a − 2·term
   for (const [sg, t] of topTerms(a)) {
     try {
       const ct = M().parse(t).compile(); let ok = true;
@@ -306,7 +306,7 @@ function eqHint(prev, cur, scope) {
 }
 
 // ---------- evaluating a block ----------
-// Each line → { kind, show, cls } where cls is "val" | "ok" | "bad" | "err" | "note" | ""
+// Each line --> { kind, show, cls } where cls is "val" | "ok" | "bad" | "err" | "note" | ""
 export function analyze(line) {
   const s = normalize(line);
   if (!s) return { kind: "empty", s };
@@ -337,7 +337,7 @@ function solveLine(eq, v, scope) {
 export function evalBlock(lines, scope, opts = {}) {
   install();
   const m = M(), out = [];
-  let prev = null; // previous meaningful line, for step checks
+  let prev = null; // previous meaningful line, used for the step checks
   const eqLines = [];
   for (let i = 0; i < lines.length; i++) {
     const a = analyze(lines[i]); let r = { show: "", cls: "" };
@@ -349,7 +349,7 @@ export function evalBlock(lines, scope, opts = {}) {
           free.delete(a.name);
           const stepOfPrev = prev && (prev.kind === "eq" || prev.kind === "assign-eq") && freeSymbols(`${prev.lhs}-(${prev.rhs})`, scope).has(a.name);
           if (stepOfPrev || free.size) {
-            // "x = 4" under "2x + 3 = 11" is a step, "y = 2x + 1" is a relation to graph
+            // "x = 4" under "2x + 3 = 11" is a step, but "y = 2x + 1" is a relation to graph
             a.kind = "eq";
             if (prev && opts.check !== false && (prev.kind === "eq")) { const ok = stepVerdict(prev, a, scope); r = ok === null ? { show: "", cls: "" } : { show: ok ? "✓" : "✗ doesn't follow from the line above", cls: ok ? "ok" : "bad", hint: ok ? "" : eqHint(prev, a, scope) }; }
             else r = free.size ? { show: "graphable", cls: "note" } : r;
@@ -412,7 +412,7 @@ export function evalBlock(lines, scope, opts = {}) {
       r = { show: "?", cls: "err", err: String(e && e.message || e).slice(0, 120) };
       prev = null;
     }
-    // a block of equations with as many unknowns as lines: solve the system on the last line
+    // block of equations with as many unknowns as lines --> solve the system on the last line
     out.push(r);
   }
   if (eqLines.length >= 2 && !opts.noSystem) {
@@ -425,7 +425,7 @@ export function evalBlock(lines, scope, opts = {}) {
   }
   return out;
 }
-// Evaluate many blocks in reading order with one shared scope; returns Map(id → results)
+// Evaluate many blocks in reading order with one shared scope --> returns Map(id → results)
 export function evalAll(blocks) {
   if (!ready()) return new Map();
   install();
@@ -439,7 +439,7 @@ export const GRAPH_COLORS = ["#2356E4", "#D7343C", "#138654", "#E8890C", "#7146D
 function tuple(s) { const m = /^\((.*)\)$/.exec(s.trim()); if (!m) return null; const p = topLevelSplit(m[1], [","]); return p.length === 2 ? p.map(x => x.trim()) : null; }
 function pointList(s) {
   const parts = topLevelSplit(s.trim(), [","]).map(x => x.trim()).filter(Boolean);
-  // "(1,2),(3,4)" splits at top level into "(1,2)" "(3,4)"
+  // "(1,2),(3,4)" splits at the top level into "(1,2)" "(3,4)"
   if (!parts.length || !parts.every(p => /^\(.*\)$/.test(p))) return null;
   const pts = parts.map(tuple);
   if (pts.some(p => !p)) return null;
@@ -447,7 +447,7 @@ function pointList(s) {
 }
 const RESERVED = ["x", "y", "z", "t", "theta", "r"];
 function paramsOf(exprs, scope) { const out = new Set(); for (const e of exprs) for (const s of freeSymbols(e, scope)) if (!RESERVED.includes(s)) out.add(s); return [...out]; }
-// returns a description used by the plotter
+// returns a description that the plotter uses
 export function compileRow(src, scope) {
   install();
   const m = M(), s = normalize(src || "");
@@ -480,7 +480,7 @@ export function compileRow(src, scope) {
     return { type: "ineq", op: rel.op, params: paramsOf([L, R], scope), c: m.parse(`(${L}) - (${R})`).compile() };
   } catch (e) { return { type: "error", err: String(e.message || e) }; }
 }
-// least-squares curve fits for point lists
+// least squares curve fits for point lists
 export function fitPoints(pts, kind) {
   const n = pts.length; if (n < 2) return null;
   const lin = (X, Y) => { let sx = 0, sy = 0, sxx = 0, sxy = 0; for (let i = 0; i < X.length; i++) { sx += X[i]; sy += Y[i]; sxx += X[i] * X[i]; sxy += X[i] * Y[i]; } const d = X.length * sxx - sx * sx; if (Math.abs(d) < 1e-12) return null; const a = (X.length * sxy - sx * sy) / d; return [a, (sy - a * sx) / X.length]; };
@@ -501,8 +501,8 @@ export function fitPoints(pts, kind) {
 function niceStep(range, target) { const raw = range / target, p = Math.pow(10, Math.floor(Math.log10(raw))), m = raw / p; return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p; }
 const fmtTick = v => { const s = +v.toPrecision(6); return String(Math.abs(s) < 1e-12 ? 0 : s).replace("-", "−"); };
 
-// Draw a graph into ctx (already scaled so 1 unit = 1 local px of the item); W,H in local px, k = device px per local px
-// ---------- 3D graphs: surfaces z = f(x, y) and space curves (x(t), y(t), z(t)) ----------
+// Draw a graph into ctx (already scaled so 1 unit = 1 local px of the item), W,H in local px, k = device px per local px
+// ---------- 3D graphs --> surfaces z = f(x, y) and space curves (x(t), y(t), z(t)) ----------
 export const is3D = g => g.rows.some(r => !r.hidden && r._c && (r._c.type === "surface" || r._c.type === "curve3"));
 export function defaultView3() { return { az: -0.7, el: 0.5, r: 5 }; }
 function hexRGB(h) { const n = parseInt((h || "#2356E4").slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; }
@@ -510,7 +510,7 @@ function draw3D(ctx, g, sc, ev, W, H, k, theme) {
   const v3 = g.view3 || (g.view3 = defaultView3());
   const R = v3.r, ca = Math.cos(v3.az), sa = Math.sin(v3.az), ce = Math.cos(v3.el), se = Math.sin(v3.el);
   const s = Math.min(W, H) / (R * 3.3), cx = W / 2, cy = H / 2 + H * 0.04;
-  // project: rotate about z by az, view from elevation el
+  // project --> rotate about z by az, then view from elevation el
   const proj = (x, y, z) => { const xr = x * ca - y * sa, yr = x * sa + y * ca; return [cx + xr * s, cy - (yr * se + z * ce) * s, -yr * ce + z * se]; };
   ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();
   ctx.fillStyle = theme.bg; ctx.fillRect(0, 0, W, H);
@@ -532,7 +532,7 @@ function draw3D(ctx, g, sc, ev, W, H, k, theme) {
     }
     surfaces.push({ row, Z });
   }
-  const zs = zmax > 0 ? Math.min(1, R / zmax) : 1;  // squash tall surfaces into the box
+  const zs = zmax > 0 ? Math.min(1, R / zmax) : 1;  // squash tall surfaces so they fit in the box
   const quads = [];
   const L = [-0.35, -0.45, 0.82];
   for (const { row, Z } of surfaces) {
@@ -705,9 +705,9 @@ export function drawGraph(ctx, g, scope, W, H, k, theme) {
 const G = (v, a, b) => (v < a ? a : v > b ? b : v);
 export function defaultView(w, h) { const xr = 10, yr = xr * h / w; return { xmin: -xr, xmax: xr, ymin: -yr, ymax: yr }; }
 
-// ---------- practice: a fresh version of a problem with new numbers ----------
+// ---------- practice --> a fresh version of a problem with new numbers ----------
 // Replaces whole numbers (not exponents) with nearby random values and keeps
-// versions whose answers come out reasonably tidy.
+// the versions whose answers come out reasonably tidy
 export function makeVariant(line, scope) {
   install();
   const src = String(line || "");
