@@ -1,5 +1,5 @@
 // IndexedDB storage: library tree (nodes), file contents, and binary blobs (PDFs, images).
-const DB_NAME = "driftpad", VERSION = 1;
+const DB_NAME = "driftpad", VERSION = 2;
 let dbp = null;
 
 function open() {
@@ -10,6 +10,7 @@ function open() {
       if (!d.objectStoreNames.contains("nodes")) d.createObjectStore("nodes", { keyPath: "id" });
       if (!d.objectStoreNames.contains("content")) d.createObjectStore("content", { keyPath: "id" });
       if (!d.objectStoreNames.contains("blobs")) d.createObjectStore("blobs", { keyPath: "id" });
+      if (!d.objectStoreNames.contains("cards")) d.createObjectStore("cards", { keyPath: "id" });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -48,9 +49,10 @@ export async function persist() {
 // Delete blobs that no file references any more.
 export async function collectGarbage() {
   try {
-    const [contents, blobKeys] = await Promise.all([all("content"), keys("blobs")]);
+    const [contents, blobKeys, cards] = await Promise.all([all("content"), keys("blobs"), all("cards")]);
     const used = new Set();
     for (const c of contents) for (const b of c.blobs || []) used.add(b);
+    for (const c of cards) { if (c.front) used.add(c.front); if (c.back) used.add(c.back); }
     for (const k of blobKeys) if (!used.has(k)) await del("blobs", k);
   } catch (_) {}
 }

@@ -3,6 +3,8 @@ import * as db from "./db.js";
 import * as G from "./geom.js";
 import * as pdfm from "./pdfm.js";
 import * as MX from "./mathx.js";
+import * as STUDY from "./study.js";
+import * as CIR from "./circuit.js";
 import { $, el, icon, iconBtn, toast, confirmDialog, promptDialog, menu, closeMenu, pickFile, shareFiles, safeName, segmented, modal } from "./ui.js";
 
 // ---------- constants & preferences ----------
@@ -12,7 +14,7 @@ const HLC = ["#FFE14D", "#7CF29A", "#FF8CC6", "#7CD3FF", "#FFB259", "#C9A6FF"];
 const SIZES = { pen: [1.2, 2, 3, 4.5, 7], hl: [10, 16, 24, 34], shape: [1.5, 2.5, 4, 6], text: [14, 18, 24, 36, 54], eraser: [8, 16, 30] };
 const ZMIN = 1e-7, ZMAX = 1e9, DOC_ZMIN = 0.05, GAP = 28, LH = 1.3;
 const TOOLS = [["pen", "Pen", "P"], ["hl", "Highlighter", "H"], ["eraser", "Eraser", "E"], ["lasso", "Select", "S"], ["shape", "Shapes", "R"], ["text", "Text", "T"], ["math", "Math", "M"]];
-const MORE_TOOLS = [["laser", "Laser", "laser"], ["tape", "Study tape", "tape"], ["sticky", "Sticky note", "sticky"], ["picker", "Eyedropper", "picker"]];
+const MORE_TOOLS = [["laser", "Laser", "laser"], ["tape", "Study tape", "tape"], ["sticky", "Sticky note", "sticky"], ["picker", "Eyedropper", "picker"], ["circuit", "Circuit", "circuit"]];
 const PEN_TYPES = [["fountain", "Fountain pen"], ["ball", "Ballpoint"], ["brush", "Brush"], ["pencil", "Pencil"], ["marker", "Marker"]];
 const TAPE_COLORS = ["#F2B84B", "#7FB6EE", "#EE8FB0", "#8ECF9B", "#B9A3EE", "#9AA3B5"];
 const NOTE_COLORS = ["#FFE76E", "#FFC2D4", "#BDE3FF", "#C8F0BF", "#FFD1A1", "#E4D7FF"];
@@ -24,10 +26,10 @@ const MATH_FONT = '"Iowan Old Style", "Palatino Linotype", Palatino, "Cambria Ma
 const SHAPE_LABELS = { line: "Line", arrow: "Arrow", arrow2: "Double arrow", rect: "Rectangle", round: "Rounded rectangle", ellipse: "Ellipse", triangle: "Triangle", diamond: "Diamond", star: "Star", hexagon: "Hexagon" };
 
 const DEFAULT_PREFS = {
-  tool: "pen", pen: "fountain", color: { pen: INK[0], hl: HLC[0], shape: INK[1], text: INK[0], tape: TAPE_COLORS[0], sticky: NOTE_COLORS[0], math: INK[0] },
+  tool: "pen", pen: "fountain", color: { pen: INK[0], hl: HLC[0], shape: INK[1], text: INK[0], tape: TAPE_COLORS[0], sticky: NOTE_COLORS[0], math: INK[0], circuit: INK[0] },
   size: { pen: 1, hl: 1, shape: 1, text: 1, eraser: 1 }, eraseMode: "partial", shape: "rect", shapeFill: false,
   hlStraight: false, snap: true, finger: "auto", rotate: { canvas: true, doc: false }, paper: "dots", tone: "auto",
-  tpl: "ruled", custom: [], optsHidden: false, mathKb: true,
+  tpl: "ruled", custom: [], optsHidden: false, mathKb: true, part: "resistor", partLabels: true,
   presets: [{ tool: "pen", pen: "fountain", col: INK[0], size: 1 }, { tool: "pen", pen: "ball", col: INK[1], size: 1 }, { tool: "pen", pen: "fountain", col: INK[2], size: 2 }, { tool: "hl", pen: "hl", col: HLC[0], size: 1 }]
 };
 function loadPrefs() {
@@ -45,7 +47,7 @@ const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } ca
 // ---------- state ----------
 let node = null, onCloseCb = null, isOpen = false;
 const S = { mode: "canvas", cam: { cx: 0, cy: 0, z: 1, r: 0 }, list: [], map: new Map(), maxZ: 0, sel: new Set(), undo: [], redo: [], pages: [], pageMap: new Map(), dirty: false, layers: [], activeLayer: null,
-  mathRes: new Map(), mathScope: new Map(), mathVer: 0, mathSig: "", bg: { paper: "dots", tone: "auto" } };
+  mathRes: new Map(), mathScope: new Map(), mathVer: 0, mathSig: "", marks: [], hw: [], pdfText: {}, bg: { paper: "dots", tone: "auto" } };
 let W = 0, H = 0, DPR = 1, cosR = 1, sinR = 0;
 let cv, ov, ctx, octx;
 const mctx = document.createElement("canvas").getContext("2d");
@@ -119,7 +121,7 @@ function removeItem(it) {
   S.map.delete(it.id); S.sel.delete(it.id);
 }
 const uid = () => db.uid("i");
-const isInk = it => it.t === "s" || it.t === "sh" || it.t === "tx" || it.t === "mx" || it.t === "nt" || it.t === "tp";
+const isInk = it => it.t === "s" || it.t === "sh" || it.t === "tx" || it.t === "mx" || it.t === "nt" || it.t === "tp" || it.t === "cc";
 const isErasable = isInk;
 const layerOf = it => S.layers.find(l => l.id === it.ly) || S.layers[0];
 const editable = it => { const l = layerOf(it); return !l || (!l.hidden && !l.locked); };
@@ -176,7 +178,7 @@ function camUpdated() {
     const b = docBounds();
     c.cx = G.clamp(c.cx, b.x0, b.x1); c.cy = G.clamp(c.cy, b.y0, b.y1);
   }
-  invalidate(); updateZoomUI(); positionText(); positionMathCard(); scheduleDetail(); updatePageIndicator();
+  invalidate(); updateZoomUI(); positionText(); positionMathCard(); scheduleDetail(); updatePageIndicator(); noteCamSettled();
   clearTimeout(camSaveTimer); camSaveTimer = setTimeout(() => node && lsSet("dp2:cam:" + node.id, Object.assign({ W }, S.cam)), 400);
 }
 function panScreen(dx, dy) {
@@ -206,11 +208,12 @@ function animateCam(target, ms = 260) {
   const step = now => {
     const t = Math.min(1, (now - t0) / ms), e = 1 - Math.pow(1 - t, 3);
     S.cam = { cx: from.cx + (target.cx - from.cx) * e, cy: from.cy + (target.cy - from.cy) * e, z: Math.exp(lz0 + (lz1 - lz0) * e), r: from.r + dr * e };
-    camUpdated(); if (t < 1) requestAnimationFrame(step);
+    camUpdated(); if (t < 1) requestAnimationFrame(step); else if (typeof lastSettled !== "undefined") lastSettled = { cx: S.cam.cx, cy: S.cam.cy, z: S.cam.z, r: S.cam.r };
   };
   requestAnimationFrame(step);
 }
 function fitView() {
+  pushView();
   if (S.mode === "doc") {
     const i = Math.max(0, currentPageIndex()), p = S.pages[i]; if (!p) return;
     const z = Math.min((W - 48) / p.w, (H - 140) / p.h * 3, 4);
@@ -383,6 +386,7 @@ function drawItem(c, it, adapt, lightUnder, alpha = 1, scale = 1) {
     if (graphEd && graphEd.it === it) { c.lineWidth = 2.5 * DPR / Math.max(scale, 0.01); c.strokeStyle = "#3A4EF0"; c.stroke(); }
     c.globalAlpha = 1; return;
   }
+  if (it.t === "cc") { CIR.draw(c, it, ink(it.col, adapt)); c.globalAlpha = 1; return; }
   if (it.t === "tp") {
     c.beginPath(); roundRectPath(c, 0, 0, it.w, it.h, Math.min(it.w, it.h) * 0.14);
     if (it.open) { c.setLineDash([6, 5]); c.lineWidth = 1.5; c.strokeStyle = it.col; c.globalAlpha = alpha * 0.8; c.stroke(); c.setLineDash([]); }
@@ -564,7 +568,7 @@ function renderOverlay() {
     setT(a.frame.ox, a.frame.oy, a.frame.u, a.frame.rot);
     drawItem(octx, { t: "s", pts, w: a.w, pen: a.pen, col: a.col }, darkPaper(), false, layerAlpha(S.activeLayer));
   }
-  if (a && (a.kind === "shape" || a.kind === "snapped" || a.kind === "tapebox") && a.item) {
+  if (a && (a.kind === "shape" || a.kind === "snapped" || a.kind === "tapebox" || a.kind === "circuit") && a.item) {
     setT(a.item.ox, a.item.oy, a.item.u, a.item.rot); invalidateShape(a.item);
     drawItem(octx, a.item, darkPaper(), S.mode === "doc" || !darkPaper());
   }
@@ -605,6 +609,17 @@ function renderOverlay() {
     octx.lineWidth = 1.5; octx.strokeStyle = accent; octx.globalAlpha = 0.85; octx.stroke(); octx.globalAlpha = 1;
   }
   // laser trails fade over ~0.9s
+  if (flash) {
+    const t = (flash.until - performance.now()) / 1800;
+    if (t <= 0) flash = null;
+    else {
+      const p0 = w2s(flash.box.x0, flash.box.y0), p1 = w2s(flash.box.x1, flash.box.y1), pad = 10;
+      octx.setTransform(DPR, 0, 0, DPR, 0, 0); octx.globalAlpha = Math.min(1, t * 2);
+      octx.lineWidth = 3; octx.strokeStyle = "#F2B84B"; octx.fillStyle = "rgba(242,184,75,.16)";
+      octx.beginPath(); roundRectPath(octx, Math.min(p0.x, p1.x) - pad, Math.min(p0.y, p1.y) - pad, Math.abs(p1.x - p0.x) + pad * 2, Math.abs(p1.y - p0.y) + pad * 2, 12); octx.fill(); octx.stroke();
+      octx.globalAlpha = 1; invalidateOverlay();
+    }
+  }
   if (laser.trails.length) {
     const now = performance.now();
     laser.trails = laser.trails.filter(t => t.live || (t.pts.length && now - t.pts[t.pts.length - 1].t < 900));
@@ -644,6 +659,7 @@ function snap(it) { const o = {}; for (const k of SNAP_KEYS) if (k in it) o[k] =
 function restore(it, s) { Object.assign(it, cleanData(s)); invalidateShape(it); it._v = (it._v || 0) + 1; it._gc = null; it._cv = null; it._wrap = null; }
 function pushOp(op) {
   op.removed = op.removed || []; op.added = op.added || [];
+  op.time = Date.now(); try { op.label = describeOp(op); } catch (_) {}
   S.undo.push(op); if (S.undo.length > 250) S.undo.shift(); S.redo = [];
   markDirty(); updateUndo();
 }
@@ -673,6 +689,7 @@ function recomputeMath(force) {
   S.mathSig = sig;
   const blocks = S.list.filter(it => it.t === "mx").sort((a, b) => (a.oy - b.oy) || (a.ox - b.ox)).map(it => ({ id: it.id, lines: it.lines, check: it.check !== false }));
   const { res, scope } = MX.evalAll(blocks);
+  applyPractice(res);
   S.mathRes = res; S.mathScope = scope; S.mathVer++;
   for (const it of S.list) if (it.t === "mx") invalidateShape(it);
   invalidate();
@@ -695,7 +712,8 @@ async function saveNow() {
   if (savingNow) await savingNow;
   if (!node || !S.dirty) return;
   S.dirty = false;
-  const content = { id: node.id, v: 2, items: S.list.map(serItem), pages: S.pages.map(serPage), layers: S.layers.map(l => Object.assign({}, l)), bg: Object.assign({}, S.bg), blobs: blobsUsed() };
+  const content = { id: node.id, v: 2, items: S.list.map(serItem), pages: S.pages.map(serPage), layers: S.layers.map(l => Object.assign({}, l)), bg: Object.assign({}, S.bg), marks: S.marks, hw: S.hw, pdfText: S.pdfText, blobs: blobsUsed() };
+  try { node.text = textIndex(); } catch (_) {}
   savingNow = (async () => {
     try {
       await db.put("content", content);
@@ -726,7 +744,7 @@ function beginTool(e, suppress) {
   const frame = { ox: w.x, oy: w.y, u: 1 / S.cam.z, rot: -S.cam.r };
   if (graphEd && S.map.has(graphEd.it.id) && G.hitItem(graphEd.it, w.x, w.y, 0, measure, pathFor)) { action = Object.assign(base, { kind: "gpan", it: graphEd.it, lx: e.clientX, ly: e.clientY }); return; }
   const al = S.layers.find(l => l.id === S.activeLayer);
-  if (al && (al.hidden || al.locked) && ["pen", "hl", "shape", "text", "math", "tape", "sticky"].includes(t)) { toast(`“${al.name}” is ${al.hidden ? "hidden" : "locked"}. Pick another layer in Layers.`); return; }
+  if (al && (al.hidden || al.locked) && ["pen", "hl", "shape", "text", "math", "tape", "sticky", "circuit"].includes(t)) { toast(`“${al.name}” is ${al.hidden ? "hidden" : "locked"}. Pick another layer in Layers.`); return; }
   if (t === "pen" || t === "hl") {
     const pen = t === "hl" ? "hl" : prefs.pen;
     const protSnap = nearProtCenter(e.clientX, e.clientY);
@@ -776,6 +794,8 @@ function beginTool(e, suppress) {
     action = Object.assign(base, { kind: "stickytap" });
   } else if (t === "picker") {
     pickColorAt(e.clientX, e.clientY); return;
+  } else if (t === "circuit") {
+    action = Object.assign(base, { kind: "circuit", frame, item: null });
   }
   invalidate();
 }
@@ -820,7 +840,13 @@ function trySnap(a) {
     if (Math.hypot(x1 - x0, y1 - y0) < 10) return;
     a.pts = [x0, y0, 0.5, x1, y1, 0.5]; a.straight = true; invalidateOverlay(); return;
   }
-  const rec = G.recognize(a.pts); if (!rec) return;
+  const rec = G.recognize(a.pts);
+  if (!rec) {
+    const cr = CIR.recognize(a.pts); if (!cr) return;
+    const f = a.frame;
+    a.kind = "snapped"; a.item = { id: uid(), t: "cc", kind: cr.kind, pts: cr.pts, col: a.col, sw: Math.max(a.w * 0.9, 1.5), label: nextPartLabel(cr.kind), ox: f.ox, oy: f.oy, u: f.u, rot: f.rot };
+    invalidateOverlay(); return;
+  }
   const f = a.frame, sw = Math.max(a.w * 0.9, 1);
   const base = { id: uid(), t: "sh", col: a.col, sw, fill: false, u: f.u };
   let item;
@@ -918,6 +944,7 @@ function moveAction(e) {
     }
     case "erase": { const w = s2w(e.clientX, e.clientY); eraseAlong(a.lw, w); a.lw = w; break; }
     case "shape": updateShapeAction(e); break;
+    case "circuit": { const l = pointerLocal(a.frame, e); a.item = makePart(a.frame, l.x, l.y, a.item && a.item.id); invalidateOverlay(); break; }
     case "tapebox": {
       const l = pointerLocal(a.frame, e), f = a.frame, w0 = Math.abs(l.x), h0 = Math.abs(l.y);
       const o = G.toWorldPt(f, Math.min(0, l.x), Math.min(0, l.y));
@@ -998,6 +1025,11 @@ function finishAction() {
     case "text": if (!a.moved && !a.suppress) { const w = s2w(a.sx, a.sy); const nt = noteAt(w.x, w.y); nt ? openNote(nt) : textAt(w.x, w.y); } break;
     case "mathtap": if (!a.moved && !a.suppress) { const w = s2w(a.sx, a.sy); openMath(hitMath(w), w); } break;
     case "tapebox": if (a.item && a.item.w * a.item.u * S.cam.z > 8 && a.item.h * a.item.u * S.cam.z > 8) addItems([a.item]); break;
+    case "circuit": {
+      let it = a.item;
+      if (!it || Math.hypot(it.pts[it.pts.length - 2], it.pts[it.pts.length - 1]) < 16) it = makePart(a.frame, (prefs.part === "ground" ? 0 : 96), (prefs.part === "ground" ? 44 : 0));
+      it.label = nextPartLabel(it.kind); invalidateShape(it); addItems([it]); break;
+    }
     case "stickytap": if (!a.moved && !a.suppress) { const w = s2w(a.sx, a.sy); const hit = noteAt(w.x, w.y); hit ? openNote(hit) : newNote(w); } break;
     case "gpan": scheduleGraphSave(); break;
     case "laser": a.trail.live = false; break;
@@ -1100,6 +1132,16 @@ function startInertia(v) {
 }
 function startPan(e) { action = { kind: "pan", pointerId: e.pointerId, pointerType: e.pointerType, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, moved: false, samples: [{ x: e.clientX, y: e.clientY, t: performance.now() }] }; }
 
+// two/three-finger tap undo: off by default once a Pencil is used (palms trigger it), stricter when on
+let lastPenHover = 0;
+const tapUndoOn = () => prefs.tapUndo === "on" || (prefs.tapUndo !== "off" && !penSeen);
+function deliberateTap(t) {
+  if (performance.now() - Math.max(penBusyUntil, lastPenHover) < 1500) return false;     // Pencil was just in use
+  if (Math.max(...t.downs) - Math.min(...t.downs) > 140) return false;                  // fingers land together
+  if (performance.now() - t.t > 260) return false;
+  for (let i = 0; i < t.pos.length; i++) for (let j = i + 1; j < t.pos.length; j++) { const d = Math.hypot(t.pos[i].x - t.pos[j].x, t.pos[i].y - t.pos[j].y); if (d < 18 || d > 260) return false; }
+  return true;
+}
 function onDown(e) {
   if (!isOpen) return;
   const hadText = !!editing || !!mathEd; if (editing) commitText(); if (mathEd) closeMath();
@@ -1111,12 +1153,16 @@ function onDown(e) {
   }
   try { cv.setPointerCapture(e.pointerId); } catch (_) {}
   if (e.pointerType === "touch") {
-    if (performance.now() < penBusyUntil || (action && action.pointerType === "pen")) return;
+    const tnow = performance.now();
+    if (tnow < penBusyUntil || (action && action.pointerType === "pen")) return;
+    // palm rejection: big contact patches, or the Pencil hovering / just used nearby
+    if ((e.width >= 44 || e.height >= 44) && penSeen) return;
+    if (tnow - lastPenHover < 500) return;
     if (rulerG || (!gesture && !touches.size && guideAt(e.clientX, e.clientY))) { rulerTouchDown(e); return; }
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const now = performance.now();
-    if (touches.size === 1) tap = { t: now, n: 1, moved: false, sx: e.clientX, sy: e.clientY };
-    else if (tap) tap.n = Math.max(tap.n, touches.size);
+    if (touches.size === 1) tap = { t: now, n: 1, moved: false, sx: e.clientX, sy: e.clientY, downs: [now], pos: [{ x: e.clientX, y: e.clientY }] };
+    else if (tap) { tap.n = Math.max(tap.n, touches.size); tap.downs.push(now); tap.pos.push({ x: e.clientX, y: e.clientY }); }
     if (touches.size === 1) { if (fingerDraws()) beginTool(e, hadText); else startPan(e); }
     else if (touches.size === 2) {
       if (action) {
@@ -1136,6 +1182,7 @@ function onDown(e) {
 }
 function onMove(e) {
   if (!isOpen) return;
+  if (e.pointerType === "pen" && e.buttons === 0) lastPenHover = performance.now();
   if (e.pointerType !== "touch") { cursor = { x: e.clientX, y: e.clientY, pen: e.pointerType === "pen" && e.buttons === 0 }; if (prefs.tool === "eraser" || cursor.pen || (action && action.protSnap)) invalidateOverlay(); }
   if (rulerG && rulerG.pts.has(e.pointerId)) { rulerTouchMove(e); return; }
   if (e.pointerType === "touch" && touches.has(e.pointerId)) {
@@ -1156,7 +1203,7 @@ function onMove(e) {
 }
 function onUp(e, cancelled) {
   if (!isOpen) return;
-  if (e.pointerType === "pen") penBusyUntil = performance.now() + 350;
+  if (e.pointerType === "pen") penBusyUntil = performance.now() + 600;
   if (rulerG && rulerG.pts.has(e.pointerId)) { rulerTouchUp(e); return; }
   if (e.pointerType === "touch" && touches.has(e.pointerId)) {
     touches.delete(e.pointerId);
@@ -1168,8 +1215,9 @@ function onUp(e, cancelled) {
     }
     if (touches.size === 0 && tap) {
       const quick = performance.now() - tap.t < 320 && !tap.moved;
-      if (quick && tap.n === 2) { undo(); toastSoft("Undo"); }
-      else if (quick && tap.n === 3) { redo(); toastSoft("Redo"); }
+      if (quick && tap.n >= 2 && tapUndoOn() && deliberateTap(tap)) {
+        if (tap.n === 2) { undo(); toastSoft("Undo"); } else if (tap.n === 3) { redo(); toastSoft("Redo"); }
+      }
       else if (quick && tap.n === 1 && action && action.kind === "pan") { const a = action; action = null; tap = null; tapAt(a.sx, a.sy); return; }
       tap = null;
     }
@@ -1410,6 +1458,7 @@ async function deletePage(i) {
 }
 function goToPage(i) {
   const p = S.pages[i]; if (!p) return;
+  pushView();
   animateCam({ cx: 0, cy: p._y + (H / 2 - 92) / S.cam.z, z: S.cam.z, r: S.cam.r });
 }
 
@@ -1747,6 +1796,13 @@ function renderOptions() {
     box.append(el("span", { class: "ohint", text: "Tap to add a note" }), sep(), swatchRow("sticky", pick("sticky")));
   } else if (t === "picker") {
     box.append(el("span", { class: "ohint", text: "Tap anything to use its colour" }));
+  } else if (t === "circuit") {
+    const parts = el("div", { class: "parts" });
+    for (const [k, label] of CIR.PARTS) {
+      const b = el("button", { class: "ib part", title: label, "aria-label": label, "aria-pressed": String(prefs.part === k) }, el("img", { src: CIR.previewSVG(k), alt: "" }));
+      b.addEventListener("click", () => { prefs.part = k; savePrefs(); renderOptions(); }); parts.append(b);
+    }
+    box.append(parts, sep(), toggleBtn("tag", "Number parts (R1, C1…)", prefs.partLabels, () => { prefs.partLabels = !prefs.partLabels; savePrefs(); renderOptions(); }), sep(), swatchRow("circuit", pick("circuit")), sep(), sizeRow("shape"));
   }
   box.hidden = prefs.optsHidden;
   placeHud();
@@ -1761,6 +1817,7 @@ function buildSelbar() {
       for (const c of INK.concat(HLC.slice(0, 3), prefs.custom)) { const b = el("button", { class: "sw", "aria-label": c }, el("i", { style: { background: c } })); b.onclick = () => { recolorSel(c); closeMenu(); }; m.append(b); }
     }),
     btn("layers", "Layer", e => menu(e.currentTarget, S.layers.slice().reverse().map(l => ({ label: (selectedItems().every(it => it.ly === l.id) ? "✓ " : "") + l.name, icon: "layers", action: () => moveSelToLayer(l.id) })))),
+    btn("cards", "Flashcard", () => startCard()),
     tagSel(btn("graph", "Graph", () => { const it = selectedItems()[0]; if (it && it.t === "mx") graphFromMath(it); }), "graph"),
     tagSel(btn("edit", "Edit", () => { const it = selectedItems()[0]; if (!it) return; if (it.t === "mx") { S.sel.clear(); openMath(it); } else if (it.t === "gr") openGraphPanel(it); else if (it.t === "nt") openNote(it); }), "edit"),
     btn("copy", "Duplicate", duplicateSel), btn("paste", "Copy", copySel), btn("front", "Bring to front", bringFront), btn("trash", "Delete", deleteSel, "danger"));
@@ -1960,7 +2017,7 @@ function moveSelToLayer(id) {
 }
 
 // settings popover
-function closePopovers() { const s = $("#eSettings"); if (s) s.hidden = true; closeLayersPanel(); closeMoreTools(); }
+function closePopovers() { for (const id of ["#eSettings", "#eMarks", "#eHist", "#eTimer", "#eSearch"]) { const p = $(id); if (p) p.hidden = true; } closeLayersPanel(); closeMoreTools(); }
 function openSettings(anchor) {
   const pop = $("#eSettings");
   if (!pop.hidden) { pop.hidden = true; return; }
@@ -1986,12 +2043,17 @@ function openSettings(anchor) {
   pop.append(sec("One finger", segmented("setFinger", [["auto", "Auto"], ["draw", "Draws"], ["pan", "Scrolls"]], prefs.finger, v => { prefs.finger = v; savePrefs(); fingerHelp(); }).node, help));
   const mk = S.mode === "doc" ? "doc" : "canvas";
   pop.append(sec("Rotate with two fingers", segmented("setRot", [["on", "On"], ["off", "Off"]], prefs.rotate[mk] ? "on" : "off", v => { prefs.rotate[mk] = v === "on"; savePrefs(); if (v === "off" && S.cam.r) animateCam(Object.assign({}, S.cam, { r: 0 })); }).node));
+  pop.append(sec("Two-finger tap to undo", segmented("setTapUndo", [["auto", "Auto"], ["on", "On"], ["off", "Off"]], prefs.tapUndo || "auto", v => { prefs.tapUndo = v; savePrefs(); }).node,
+    el("p", { class: "help", text: "Auto turns it off once you've used Apple Pencil, so a resting palm can't undo or redo. Use the undo buttons or Undo history instead." })));
   pop.append(sec("Quick switch button", segmented("setQuick", [["on", "On"], ["off", "Off"]], prefs.quickOn === false ? "off" : "on", v => { prefs.quickOn = v === "on"; savePrefs(); updateQuick(); }).node,
     el("p", { class: "help", text: "Apple doesn't let web apps use the Pencil's double-tap, so this round button does the same job: tap it to jump to the eraser and back. Press and hold it to choose a different tool." })));
   pop.append(sec("Hold to snap shapes", segmented("setSnap", [["on", "On"], ["off", "Off"]], prefs.snap ? "on" : "off", v => { prefs.snap = v === "on"; savePrefs(); renderOptions(); }).node));
   const acts = el("div", { class: "pop-actions" });
   acts.append(el("button", { class: "btn", onclick: () => { closePopovers(); openExport(); }, html: icon("share") + "<span>Export & share…</span>" }),
-    el("button", { class: "btn", onclick: () => { closePopovers(); openAiSetup(); }, html: icon("math") + `<span>AI tutor: ${aiReady() ? "on" : "set up"}</span>` }));
+    el("button", { class: "btn", onclick: () => { closePopovers(); openAiSetup(); }, html: icon("math") + `<span>AI tutor: ${aiReady() ? "on" : "set up"}</span>` }),
+    el("button", { class: "btn", onclick: () => { closePopovers(); studyHere(); }, html: icon("cards") + "<span>Study flashcards</span>" }),
+    el("button", { class: "btn", onclick: () => { openHistory($("#eMore")); }, html: icon("history") + "<span>Undo history</span>" }),
+    el("button", { class: "btn", onclick: () => { openTimer($("#eMore")); }, html: icon("timer") + "<span>Focus timer</span>" }));
   pop.append(acts);
   pop.hidden = false;
   const r = anchor.getBoundingClientRect(), pr = pop.getBoundingClientRect();
@@ -2093,6 +2155,7 @@ function openMath(it, w) {
   const card = $("#mathCard"), inp = $("#mcInput");
   inp.value = it.lines.join("\n");
   $("#mcCheck").setAttribute("aria-pressed", String(it.check !== false));
+  $("#mcPractice").textContent = it.practice ? (it.practice.shown ? "Hide answer" : "Show answer") : "Practice";
   $("#mcTutor").hidden = true; $("#mcAsk").setAttribute("aria-pressed", "false"); $("#mtOut").innerHTML = ""; $("#mtQ").value = "";
   card.hidden = false;
   kbTarget = inp;
@@ -2384,6 +2447,31 @@ async function askTutor() {
   finally { $("#mtSend").disabled = false; positionMathCard(); }
 }
 
+// Picture + question to the AI service (used to read handwriting for search).
+async function callVision(prompt, dataUrl) {
+  const c = aiConf();
+  if (!navigator.onLine) throw new Error("Reading handwriting needs internet.");
+  const b64 = dataUrl.split(",")[1];
+  let r, j;
+  if (c.provider === "gemini") {
+    r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(c.model)}:generateContent`, {
+      method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": c.key },
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }, { inline_data: { mime_type: "image/png", data: b64 } }] }] })
+    });
+    j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(r.status === 429 ? "The free limit for now is used up. Try again later; finished areas are kept." : (j.error && j.error.message) || `The service answered ${r.status}`);
+    const parts = j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts;
+    return parts ? parts.map(p => p.text || "").join("") : "";
+  }
+  r = await fetch(`${c.base.replace(/\/+$/, "")}/chat/completions`, {
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${c.key}` },
+    body: JSON.stringify({ model: c.omodel, max_tokens: 400, messages: [{ role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: dataUrl } }] }] })
+  });
+  j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(r.status === 429 ? "Rate limit reached. Try again in a minute." : (j.error && (j.error.message || j.error)) || `The service answered ${r.status}`);
+  return (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || "";
+}
+
 // ---------- pen presets & pen types ----------
 const presetMatches = p => prefs.tool === p.tool && (p.tool === "hl" || prefs.pen === p.pen) && prefs.color[p.tool].toLowerCase() === p.col.toLowerCase() && prefs.size[p.tool] === p.size;
 function presetRow() {
@@ -2480,6 +2568,372 @@ function setPageTemplate(i, tpl) {
   pushOp({ pages: { a, b: S.pages.slice() } }); refreshPagesPanel(); invalidate();
 }
 
+// ---------- shared popover helper ----------
+function placePop(pop, anchor) {
+  const r = anchor.getBoundingClientRect(), pr = pop.getBoundingClientRect();
+  pop.style.top = (r.bottom + 10) + "px";
+  pop.style.left = G.clamp(r.right - pr.width, 8, W - pr.width - 8) + "px";
+}
+function togglePop(id, anchor, build) {
+  const pop = $(id);
+  if (!pop.hidden) { pop.hidden = true; return null; }
+  closePopovers(); pop.innerHTML = ""; build(pop); pop.hidden = false; placePop(pop, anchor);
+  return pop;
+}
+
+// ---------- bookmarks & going back ----------
+const viewHist = []; let lastSettled = null, settleTimer = 0;
+const camCopy = () => ({ cx: S.cam.cx, cy: S.cam.cy, z: S.cam.z, r: S.cam.r });
+function sameView(a, b) { return Math.abs(Math.log(a.z / b.z)) < 0.25 && Math.hypot(a.cx - b.cx, a.cy - b.cy) * Math.min(a.z, b.z) < Math.min(W, H) * 0.3; }
+function pushView(c) {
+  c = c || camCopy();
+  const top = viewHist[viewHist.length - 1];
+  if (top && sameView(top, c)) return;
+  viewHist.push(c); if (viewHist.length > 60) viewHist.shift(); updateBackBtn();
+}
+// remember big jumps (large zoom changes or long pans) automatically, so you can always go back
+function noteCamSettled() {
+  clearTimeout(settleTimer);
+  settleTimer = setTimeout(() => {
+    const c = camCopy();
+    if (lastSettled && !sameView(lastSettled, c)) {
+      const bigZoom = Math.abs(Math.log(c.z / lastSettled.z)) > Math.log(3);
+      const farPan = Math.hypot(c.cx - lastSettled.cx, c.cy - lastSettled.cy) * Math.min(c.z, lastSettled.z) > Math.max(W, H) * 1.5;
+      if (bigZoom || farPan) pushView(lastSettled);
+    }
+    lastSettled = c;
+  }, 500);
+}
+function flyTo(cam, remember = true) { if (remember) pushView(); lastSettled = Object.assign({}, cam); animateCam(cam, 380); }
+function goBack() { const v = viewHist.pop(); updateBackBtn(); if (!v) return; lastSettled = v; animateCam(v, 380); }
+function updateBackBtn() { const b = $("#eBackView"); if (b) b.hidden = !viewHist.length; }
+function fitBox(b, margin = 0.72) {
+  const bw = Math.max(b.x1 - b.x0, 1e-9), bh = Math.max(b.y1 - b.y0, 1e-9);
+  const z = G.clamp(Math.min(W * margin / bw, (H - 160) * margin / bh), S.mode === "doc" ? DOC_ZMIN : ZMIN, ZMAX);
+  return { cx: (b.x0 + b.x1) / 2, cy: (b.y0 + b.y1) / 2, z, r: S.cam.r };
+}
+function openMarks(anchor) {
+  togglePop("#eMarks", anchor, pop => {
+    const add = iconBtn("plus", "Bookmark this view");
+    add.addEventListener("click", addMark);
+    pop.append(el("header", { class: "lhead" }, el("h3", { text: "Bookmarks" }), add));
+    const list = el("div", { class: "bm-list" });
+    if (!S.marks.length) list.append(el("p", { class: "help", text: "Save the current view (position and zoom) with +, then tap it to fly back. Handy when you zoom deep into a canvas." }));
+    S.marks.forEach((m, i) => {
+      const go = el("button", { class: "bm-go", onclick: () => { closePopovers(); flyTo(m.cam); } }, el("span", { html: icon("bookmark") }), el("span", { class: "bm-tx" }, el("strong", { text: m.name }), el("small", { text: fmtZoom(m.cam.z) + (m.page ? ` · page ${m.page}` : "") })));
+      const more = iconBtn("more", "Bookmark options", { class: "ib sm dim" });
+      more.addEventListener("click", e => {
+        e.stopPropagation();
+        menu(more, [
+          { label: "Update to this view", icon: "fit", action: () => { m.cam = camCopy(); markDirty(); toast("Bookmark updated", 1200); } },
+          { label: "Rename", icon: "edit", action: async () => { const v = await promptDialog({ title: "Rename bookmark", value: m.name }); if (v) { m.name = v; markDirty(); } } },
+          "sep",
+          { label: "Delete", icon: "trash", danger: true, action: () => { S.marks.splice(i, 1); markDirty(); } }
+        ], { align: "right" });
+      });
+      list.append(el("div", { class: "bm-row" }, go, more));
+    });
+    pop.append(list, el("div", { class: "bm-actions" },
+      el("button", { class: "btn small", disabled: !viewHist.length, onclick: () => { closePopovers(); goBack(); }, html: icon("backtrack") + "<span>Go back</span>" }),
+      el("button", { class: "btn small", onclick: () => { closePopovers(); pushView(); fitView(); }, html: icon("fit") + "<span>Show everything</span>" })));
+  });
+}
+async function addMark() {
+  const def = S.mode === "doc" ? `Page ${currentPageIndex() + 1}` : `View ${S.marks.length + 1}`;
+  const name = await promptDialog({ title: "Bookmark this view", value: def, ok: "Save" });
+  if (!name) return;
+  S.marks.push({ id: uid(), name, cam: camCopy(), page: S.mode === "doc" ? currentPageIndex() + 1 : null, created: Date.now() });
+  markDirty(); toast("Bookmarked", 1000);
+}
+
+// ---------- focus timer ----------
+const timer = Object.assign({ end: 0, left: 25 * 60000, mins: 25, running: false }, lsGet("dp2:timer", {}));
+let timerIv = 0, audioCtx = null;
+function timerLeft() { return timer.running ? Math.max(0, timer.end - Date.now()) : timer.left; }
+const mmss = ms => { const s = Math.ceil(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+function timerSave() { lsSet("dp2:timer", timer); }
+function chime() {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    [0, 0.28, 0.56].forEach((t, i) => {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.frequency.value = [660, 880, 990][i]; o.type = "sine"; o.connect(g); g.connect(audioCtx.destination);
+      const at = audioCtx.currentTime + t; g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(0.25, at + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.5);
+      o.start(at); o.stop(at + 0.55);
+    });
+  } catch (_) {}
+}
+function timerTick() {
+  const chip = $("#eTimerChip"), left = timerLeft();
+  if (chip) { chip.hidden = !timer.running && left === timer.mins * 60000; chip.querySelector("span").textContent = mmss(left); chip.classList.toggle("paused", !timer.running); }
+  const big = $("#tmBig"); if (big) big.textContent = mmss(left);
+  if (timer.running && left <= 0) {
+    timer.running = false; timer.left = timer.mins * 60000; timerSave(); clearInterval(timerIv); timerIv = 0;
+    chime(); toast(timer.mins >= 20 ? "Focus session done. Take a 5 minute break." : "Break's over. Back to it!", 6000);
+    if (chip) chip.hidden = true;
+    renderTimerPop();
+  }
+}
+function timerStart() {
+  try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume && audioCtx.resume(); } catch (_) {}
+  if (!timer.running) { timer.end = Date.now() + timer.left; timer.running = true; timerSave(); }
+  if (!timerIv) timerIv = setInterval(timerTick, 500);
+  timerTick();
+}
+function timerPause() { if (!timer.running) return; timer.left = Math.max(0, timer.end - Date.now()); timer.running = false; timerSave(); timerTick(); }
+function timerSet(mins) { timer.mins = mins; timer.left = mins * 60000; timer.running = false; timerSave(); timerTick(); }
+function renderTimerPop() {
+  const pop = $("#eTimer"); if (!pop || pop.hidden) return;
+  pop.innerHTML = "";
+  pop.append(el("h3", { text: "Focus timer" }), el("div", { id: "tmBig", class: "tm-big", text: mmss(timerLeft()) }));
+  const presets = el("div", { class: "tm-presets" });
+  for (const [m, label] of [[25, "Focus 25"], [50, "Focus 50"], [5, "Break 5"], [15, "Break 15"]]) presets.append(el("button", { class: "chip", "aria-pressed": String(timer.mins === m), text: label, onclick: () => { timerSet(m); renderTimerPop(); } }));
+  pop.append(presets, el("div", { class: "tm-actions" },
+    el("button", { class: "btn primary", text: timer.running ? "Pause" : (timerLeft() < timer.mins * 60000 ? "Resume" : "Start"), onclick: () => { timer.running ? timerPause() : timerStart(); renderTimerPop(); } }),
+    el("button", { class: "btn", text: "Reset", onclick: () => { timerSet(timer.mins); renderTimerPop(); } })),
+    el("p", { class: "help", text: "Plays a chime when time's up. Keeps running while you switch notebooks." }));
+}
+function openTimer(anchor) { togglePop("#eTimer", anchor, () => {}); renderTimerPop(); }
+
+// ---------- undo history ----------
+function describeOp(op) {
+  const kinds = items => { const c = {}; for (const it of items) { const k = it.t === "s" ? (it.pen === "hl" ? "highlight" : "stroke") : { sh: "shape", tx: "text", mx: "math block", gr: "graph", im: "picture", pdf: "PDF page", tp: "tape", nt: "sticky note", cc: "circuit part" }[it.t] || "item"; c[k] = (c[k] || 0) + 1; } return Object.entries(c).map(([k, n]) => n === 1 ? `${k}` : `${n} ${k === "highlight" ? "highlights" : k + "s"}`).join(", "); };
+  if (op.pages) return op.removed && op.removed.length ? "Deleted a page" : op.xf && op.xf.length ? "Rotated a page" : "Changed pages";
+  if (op.layers) return "Deleted a layer";
+  if (op.added.length && op.removed.length) return "Erased part of " + kinds(op.removed);
+  if (op.added.length) return (op.added.length > 1 && op.added.every(i => i.t === "pdf") ? "Added " : op.added[0].t === "s" ? "Drew " : "Added ") + kinds(op.added);
+  if (op.removed.length) return (op.removed.every(i => i.t === "s" || i.t === "sh") ? "Erased " : "Deleted ") + kinds(op.removed);
+  if (op.xf && op.xf.length) {
+    const x = op.xf[0], a = x.a, b = x.b, what = kinds(op.xf.map(q => q.it));
+    if (a.text !== b.text) return "Edited " + what;
+    if (JSON.stringify(a.lines) !== JSON.stringify(b.lines)) return "Edited math";
+    if (JSON.stringify(a.rows) !== JSON.stringify(b.rows) || JSON.stringify(a.view) !== JSON.stringify(b.view)) return "Edited graph";
+    if (a.open !== b.open) return b.open ? "Lifted tape" : "Covered with tape";
+    if (a.col !== b.col) return "Recoloured " + what;
+    if (a.ly !== b.ly) return "Moved " + what + " to another layer";
+    if (a.z !== b.z) return "Brought " + what + " to front";
+    if (a.u !== b.u) return "Resized " + what;
+    if (a.rot !== b.rot) return "Rotated " + what;
+    return "Moved " + what;
+  }
+  return "Change";
+}
+const ago = t => { const s = Math.round((Date.now() - t) / 1000); return s < 60 ? "just now" : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; };
+function openHistory(anchor) {
+  const pop = togglePop("#eHist", anchor, () => {}); if (!pop) return;
+  renderHistory();
+}
+function renderHistory() {
+  const pop = $("#eHist"); if (!pop || pop.hidden) return;
+  pop.innerHTML = "";
+  pop.append(el("h3", { text: "Undo history" }));
+  const list = el("div", { class: "hist-list" });
+  const row = (label, sub, cls, fn) => list.append(el("button", { class: "hist-row " + cls, onclick: fn }, el("strong", { text: label }), el("small", { text: sub })));
+  // redo entries (not applied), the most distant first
+  for (let i = 0; i < S.redo.length; i++) { const op = S.redo[i], steps = S.redo.length - i; row(op.label || describeOp(op), "undone · tap to redo", "undone", () => { for (let k = 0; k < steps; k++) redo(); renderHistory(); }); }
+  list.append(el("div", { class: "hist-now", text: "You are here" }));
+  for (let i = S.undo.length - 1; i >= 0; i--) { const op = S.undo[i], steps = S.undo.length - 1 - i; row(op.label || describeOp(op), (op.time ? ago(op.time) : "") + (steps ? ` · tap to go back ${steps} step${steps === 1 ? "" : "s"}` : ""), "done", () => { for (let k = 0; k < steps; k++) undo(); renderHistory(); }); }
+  row("Opened this file", S.undo.length ? `tap to undo all ${S.undo.length} changes` : "no changes yet", "start", () => { while (S.undo.length) undo(); renderHistory(); });
+  pop.append(list, el("p", { class: "help", text: "Tap any step to jump back (or forward) to right after it. History resets when you close the file." }));
+}
+
+// ---------- practice problems ----------
+function practiceFrom(it) {
+  const line = it.lines.find(l => l.trim());
+  const v = line && MX.makeVariant(line, S.mathScope);
+  if (!v) { toast("Couldn't make a practice version of this one. Practice works best on equations and calculations."); return; }
+  if (mathEd) closeMath();
+  const b = wbox(it), u = 1 / S.cam.z;
+  const nb = { id: uid(), t: "mx", lines: [v.line, ""], size: it.size, col: it.col, check: true, practice: { answer: v.answer, shown: false }, ox: b.x0 + 10 * u, oy: b.y1 + 40 * u, u, rot: -S.cam.r };
+  addItems([nb]); recomputeMath(true);
+  openMath(nb);
+  toast("Practice problem: solve it step by step below. Each step is checked.", 3500);
+}
+function applyPractice(res) {
+  for (const it of S.list) {
+    if (it.t !== "mx" || !it.practice) continue;
+    const r = res.get(it.id); if (!r) continue;
+    const i = it.lines.findIndex(l => l.trim()); if (i < 0 || !r[i]) continue;
+    r[i] = it.practice.shown ? { show: "answer: " + (it.practice.answer || "?"), cls: "note" } : { show: "practice: solve it below", cls: "note" };
+  }
+}
+
+// ---------- flashcards ----------
+let cardDraft = null;
+async function selectionPNG() {
+  const its = selectedItems(); if (!its.length) return null;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const it of its) { const b = wbox(it); x0 = Math.min(x0, b.x0); y0 = Math.min(y0, b.y0); x1 = Math.max(x1, b.x1); y1 = Math.max(y1, b.y1); }
+  const pad = Math.max(x1 - x0, y1 - y0) * 0.06; x0 -= pad; y0 -= pad; x1 += pad; y1 += pad;
+  const bw = x1 - x0, bh = y1 - y0, k = Math.min(1100 / Math.max(bw, bh), Math.max(S.cam.z * 2, 500 / Math.max(bw, bh)));
+  const v = { cam: { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, z: k, r: 0 }, W: Math.round(bw * k), H: Math.round(bh * k), dpr: 1 };
+  const over = await pdfOverrides(v), ids = new Set(its.map(i => i.id));
+  const c = document.createElement("canvas"); c.width = v.W; c.height = v.H;
+  renderScene(c.getContext("2d"), v, { plain: true, pages: false, filter: it => ids.has(it.id), pdfOverride: kk => over.get(kk) });
+  const blob = await new Promise(r => c.toBlob(r, "image/png"));
+  const id = db.uid("b");
+  await db.put("blobs", { id, data: await blob.arrayBuffer(), type: "image/png", name: "flashcard" });
+  return id;
+}
+async function startCard() {
+  if (!S.sel.size) return;
+  const front = await selectionPNG(); if (!front) return;
+  cardDraft = { front }; S.sel.clear(); invalidate();
+  $("#cardBar").hidden = false; setTool("lasso", true);
+}
+async function finishCard(withAnswer) {
+  if (!cardDraft) return;
+  let back = null;
+  if (withAnswer) { if (!S.sel.size) { toast("Select the answer first (draw a loop around it), then tap Use as answer."); return; } back = await selectionPNG(); }
+  await STUDY.addCard(node.id, cardDraft.front, back);
+  cardDraft = null; $("#cardBar").hidden = true; S.sel.clear(); invalidate();
+  const n = (await STUDY.cardsFor(node.id)).length;
+  toast(`Flashcard added · ${n} in this notebook`, 2200);
+}
+function cancelCard() { cardDraft = null; $("#cardBar").hidden = true; }
+async function studyHere() {
+  const due = await STUDY.dueCards(node.id);
+  if (!due.length) { const all = (await STUDY.cardsFor(node.id)).length; toast(all ? "No cards due right now. Come back later." : "No flashcards yet. Lasso something, then tap Flashcard."); return; }
+  STUDY.review(due, new Map([[node.id, node.name]]));
+}
+
+// ---------- circuit tool ----------
+function nextPartLabel(kind) {
+  const p = CIR.prefixOf(kind); if (!p || !prefs.partLabels) return "";
+  let n = 0; for (const it of S.list) if (it.t === "cc" && it.label && it.label.startsWith(p) && /^\D+\d+$/.test(it.label)) n = Math.max(n, parseInt(it.label.slice(p.length), 10) || 0);
+  return p + (n + 1);
+}
+function makePart(frame, lx, ly, id) {
+  const kind = prefs.part || "resistor";
+  let len = Math.hypot(lx, ly), ang = Math.atan2(ly, lx);
+  const q = Math.round(ang / (Math.PI / 4)) * (Math.PI / 4); if (Math.abs(ang - q) < 0.14) ang = q;
+  let pts;
+  if (kind === "wire") pts = Math.abs(Math.sin(2 * ang)) < 0.05 ? [0, 0, Math.cos(ang) * len, Math.sin(ang) * len] : [0, 0, lx, 0, lx, ly];
+  else pts = [0, 0, Math.cos(ang) * len, Math.sin(ang) * len];
+  return { id: id || uid(), t: "cc", kind, pts, col: prefs.color.circuit || INK[0], sw: SIZES.shape[prefs.size.shape], label: "", ox: frame.ox, oy: frame.oy, u: frame.u, rot: frame.rot };
+}
+
+// ---------- search (typed text, math, sticky notes, PDF text, handwriting) ----------
+const pdfTextCache = new Map();
+async function pdfText(blob, page) {
+  const key = blob + ":" + page;
+  if (S.pdfText[key] != null) return S.pdfText[key];
+  if (pdfTextCache.has(key)) return pdfTextCache.get(key);
+  try {
+    const pdf = await pdfm.loadDoc(blob), pg = await pdf.getPage(page + 1), tc = await pg.getTextContent();
+    const t = tc.items.map(i => i.str).join(" ").replace(/\s+/g, " ").trim();
+    pdfTextCache.set(key, t); S.pdfText[key] = t; S.dirtyText = true; return t;
+  } catch (_) { return ""; }
+}
+function textIndex() {
+  const parts = [];
+  for (const it of S.list) { if (it.t === "tx" || it.t === "nt") parts.push(it.text); else if (it.t === "mx") parts.push(it.lines.join(" ")); else if (it.t === "cc" && it.label) parts.push(it.label); }
+  for (const h of S.hw) parts.push(h.text);
+  for (const k in S.pdfText) parts.push(S.pdfText[k]);
+  return parts.join(" • ").replace(/\s+/g, " ").slice(0, 40000);
+}
+const snippet = (t, q) => { const i = t.toLowerCase().indexOf(q); return i < 0 ? t.slice(0, 80) : (i > 30 ? "…" : "") + t.slice(Math.max(0, i - 30), i + q.length + 50).trim() + "…"; };
+async function runSearch(q) {
+  const out = [], ql = q.toLowerCase();
+  if (!ql) return out;
+  for (const it of S.list) {
+    let text = null, label = "";
+    if (it.t === "tx") { text = it.text; label = "Text"; } else if (it.t === "nt") { text = it.text; label = "Sticky note"; } else if (it.t === "mx") { text = it.lines.join("  "); label = "Math"; } else if (it.t === "cc") { text = it.label || ""; label = "Circuit"; }
+    if (text && text.toLowerCase().includes(ql)) out.push({ label, snip: snippet(text, ql), box: wbox(it) });
+  }
+  for (const h of S.hw) if (h.text.toLowerCase().includes(ql)) {
+    let box = h.box;
+    if (h.pg) { const p = S.pageMap.get(h.pg); if (!p) continue; box = { x0: p._x + h.box.x0, y0: p._y + h.box.y0, x1: p._x + h.box.x1, y1: p._y + h.box.y1 }; }
+    out.push({ label: "Handwriting", snip: snippet(h.text, ql), box });
+  }
+  if (S.mode === "doc") {
+    for (let i = 0; i < S.pages.length; i++) { const p = S.pages[i]; if (p.kind !== "pdf") continue; const t = await pdfText(p.blob, p.index); if (t.toLowerCase().includes(ql)) out.push({ label: `PDF · page ${i + 1}`, snip: snippet(t, ql), box: { x0: p._x, y0: p._y, x1: p._x + p.w, y1: p._y + p.h } }); }
+  } else {
+    for (const it of S.list) if (it.t === "pdf") { const t = await pdfText(it.blob, it.page); if (t.toLowerCase().includes(ql)) out.push({ label: `PDF · page ${it.page + 1}`, snip: snippet(t, ql), box: wbox(it) }); }
+  }
+  return out;
+}
+let flash = null;
+function focusResult(r) {
+  flyTo(fitBox(r.box, 0.6));
+  flash = { box: r.box, until: performance.now() + 1800 }; invalidateOverlay();
+}
+function openSearch(anchor) {
+  togglePop("#eSearch", anchor, pop => {
+    const inp = el("input", { class: "field", id: "esq", type: "search", placeholder: "Search this file", autocomplete: "off" });
+    const list = el("div", { class: "sr-list" });
+    const status = el("p", { class: "help" });
+    let tmr = 0, seq = 0;
+    const go = () => { clearTimeout(tmr); tmr = setTimeout(async () => {
+      const my = ++seq, q = inp.value.trim(); list.innerHTML = "";
+      if (!q) { status.textContent = searchHelp(); return; }
+      status.textContent = "Searching…";
+      const res = await runSearch(q); if (my !== seq) return;
+      status.textContent = res.length ? `${res.length} result${res.length === 1 ? "" : "s"}` : "No matches. Handwriting is only searchable after Read handwriting.";
+      for (const r of res.slice(0, 80)) list.append(el("button", { class: "sr-row", onclick: () => focusResult(r) }, el("small", { text: r.label }), el("span", { text: r.snip })));
+    }, 200); };
+    inp.addEventListener("input", go);
+    inp.addEventListener("keydown", e => e.stopPropagation());
+    const hw = el("button", { class: "btn small", id: "hwBtn", onclick: () => readHandwriting(hw, status), html: icon("pen-ball") + "<span>Read handwriting</span>" });
+    pop.append(el("h3", { text: "Search" }), inp, el("div", { class: "sr-tools" }, hw), status, list);
+    status.textContent = searchHelp();
+    setTimeout(() => inp.focus(), 50);
+  });
+}
+function searchHelp() {
+  const n = S.hw.length;
+  return `Finds typed text, sticky notes, math and PDF text. ${n ? `Handwriting: ${n} area${n === 1 ? "" : "s"} read so far.` : "To search handwriting, tap Read handwriting (uses your AI tutor key)."}`;
+}
+function hashStr(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
+function strokeClusters() {
+  const strokes = S.list.filter(it => it.t === "s" && it.pen !== "hl" && !(layerOf(it) || {}).hidden);
+  const boxes = strokes.map(it => { const b = wbox(it), g = 46 * it.u; return { x0: b.x0 - g, y0: b.y0 - g, x1: b.x1 + g, y1: b.y1 + g }; });
+  const parent = strokes.map((_, i) => i), find = i => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
+  for (let i = 0; i < strokes.length; i++) for (let j = i + 1; j < strokes.length; j++) {
+    if (S.mode === "doc" && strokes[i].pg !== strokes[j].pg) continue;
+    const a = boxes[i], b = boxes[j];
+    if (a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1) parent[find(i)] = find(j);
+  }
+  const groups = new Map();
+  strokes.forEach((it, i) => { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(it); });
+  return [...groups.values()].filter(g => g.length >= 2 || (g[0] && g[0].pts.length > 30)).map(g => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const it of g) { const b = wbox(it); x0 = Math.min(x0, b.x0); y0 = Math.min(y0, b.y0); x1 = Math.max(x1, b.x1); y1 = Math.max(y1, b.y1); }
+    return { items: g, box: { x0, y0, x1, y1 }, sig: hashStr(g.map(i => i.id).sort().join(",")), pg: S.mode === "doc" ? g[0].pg : null };
+  });
+}
+async function readHandwriting(btn, status) {
+  if (!aiReady()) { if (!(await openAiSetup())) return; }
+  const clusters = strokeClusters(), known = new Set(S.hw.map(h => h.sig));
+  const todo = clusters.filter(c => !known.has(c.sig));
+  // forget areas that no longer exist
+  const live = new Set(clusters.map(c => c.sig)); S.hw = S.hw.filter(h => live.has(h.sig));
+  if (!todo.length) { status.textContent = "All handwriting here has been read already."; markDirty(); return; }
+  btn.disabled = true;
+  let done = 0;
+  try {
+    for (const c of todo) {
+      status.textContent = `Reading handwriting ${done + 1} of ${todo.length}…`;
+      const b = c.box, bw = b.x1 - b.x0, bh = b.y1 - b.y0, k = Math.min(1200 / Math.max(bw, bh), 3 / Math.min(...c.items.map(i => i.u)));
+      const v = { cam: { cx: (b.x0 + b.x1) / 2, cy: (b.y0 + b.y1) / 2, z: k, r: 0 }, W: Math.max(32, Math.round(bw * k)), H: Math.max(32, Math.round(bh * k)), dpr: 1 };
+      const ids = new Set(c.items.map(i => i.id)), cv2 = document.createElement("canvas"); cv2.width = v.W; cv2.height = v.H;
+      const x = cv2.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, v.W, v.H);
+      const savedTone = S.bg.tone; S.bg.tone = "white";
+      renderScene(x, v, { transparent: true, pages: false, filter: it => ids.has(it.id) });
+      S.bg.tone = savedTone;
+      const bg = document.createElement("canvas"); bg.width = v.W; bg.height = v.H; const bx = bg.getContext("2d"); bx.fillStyle = "#fff"; bx.fillRect(0, 0, v.W, v.H); bx.drawImage(cv2, 0, 0);
+      const text = (await callVision("Transcribe the handwriting in this image exactly. Write math in plain text (x^2, sqrt(x)). Reply with only the transcription, nothing else. If it's a drawing with no words, reply with a few words describing it.", bg.toDataURL("image/png"))).trim();
+      const box = c.pg ? (() => { const p = S.pageMap.get(c.pg); return { x0: b.x0 - p._x, y0: b.y0 - p._y, x1: b.x1 - p._x, y1: b.y1 - p._y }; })() : b;
+      if (text) S.hw.push({ sig: c.sig, text, box, pg: c.pg });
+      done++;
+      if (done < todo.length && aiConf().provider === "gemini") await new Promise(r => setTimeout(r, 4200)); // stay under free per-minute limits
+    }
+    status.textContent = `Read ${done} handwriting area${done === 1 ? "" : "s"}. They're searchable now, here and from the library.`;
+  } catch (e) {
+    status.textContent = `Stopped after ${done}: ${e.message || e}`;
+  } finally { btn.disabled = false; markDirty(); }
+}
+
 // ---------- public API ----------
 let bound = false;
 function bindOnce() {
@@ -2515,6 +2969,16 @@ function bindOnce() {
   $("#eLayers").addEventListener("pointerdown", e => e.stopPropagation());
   $("#eLayersBtn").addEventListener("click", e => { e.stopPropagation(); toggleLayersPanel(e.currentTarget); });
   $("#eShare").addEventListener("click", () => openExport());
+  $("#eSearchBtn").addEventListener("click", e => { e.stopPropagation(); openSearch(e.currentTarget); });
+  $("#eMarksBtn").addEventListener("click", e => { e.stopPropagation(); openMarks(e.currentTarget); });
+  $("#eBackView").addEventListener("click", goBack);
+  $("#eTimerChip").addEventListener("click", e => { e.stopPropagation(); openTimer(e.currentTarget); });
+  for (const id of ["#eMarks", "#eHist", "#eTimer", "#eSearch", "#cardBar"]) $(id).addEventListener("pointerdown", e => e.stopPropagation());
+  $("#cbUse").addEventListener("click", () => finishCard(true));
+  $("#cbSkip").addEventListener("click", () => finishCard(false));
+  $("#cbCancel").addEventListener("click", cancelCard);
+  $("#mcPractice").addEventListener("click", () => { if (!mathEd) return; const it = mathEd.it; if (it.practice) { it.practice.shown = !it.practice.shown; S.mathSig = ""; recomputeMath(true); renderMathCard(); $("#mcPractice").textContent = it.practice.shown ? "Hide answer" : "Show answer"; markDirty(); } else practiceFrom(it); });
+  if (timer.running) timerStart(); else timerTick();
   { const q = $("#eQuick"); let lp = 0;
     q.addEventListener("pointerdown", e => { e.stopPropagation(); lp = setTimeout(() => { lp = -1; quickMenu(); }, 480); });
     q.addEventListener("pointerup", () => { if (lp > 0) { clearTimeout(lp); lp = 0; setTool(quickNext()); } else lp = 0; });
@@ -2561,6 +3025,8 @@ export async function openFile(n, onClose) {
   S.activeLayer = S.layers[S.layers.length - 1].id;
   S.bg = Object.assign({ paper: prefs.paper, tone: prefs.tone === "light" ? "mist" : prefs.tone === "dark" ? "night" : prefs.tone }, content.bg || {});
   S.mathRes = new Map(); S.mathScope = new Map(); S.mathSig = "";
+  S.marks = Array.isArray(content.marks) ? content.marks : []; S.hw = Array.isArray(content.hw) ? content.hw : []; S.pdfText = content.pdfText || {};
+  viewHist.length = 0; lastSettled = null; cardDraft = null; updateBackBtn();
   layoutPages(true);
   for (const o of content.items || []) {
     const it = Object.assign({}, o);

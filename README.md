@@ -33,6 +33,27 @@ and Sideloadly installs it from your Windows PC.
 - **Why ✗?** Wrong steps get an offline explanation: sign slips, terms moved across the = without flipping, factors, lost or extra solutions.
 - **AI tutor (optional):** Ask tutor in a math block sends that block to an AI service using your own key (a free Google AI Studio key, or any OpenAI-style service). Set it up under ••• → AI tutor. The key stays on the device.
 
+## Study & organisation
+- **Flashcards:** lasso a question → Flashcard → lasso the answer → Use as answer. Study from the library (cards button, shows how many are due) or ••• → Study flashcards. Spaced repetition (Again / Hard / Good / Easy).
+- **Practice mode:** in a math block, Practice makes a new version of the first line with different numbers; the answer stays hidden until Show answer, and every step you write is checked.
+- **Focus timer:** ••• → Focus timer (25/50 focus, 5/15 break), chime at the end, keeps running across notebooks.
+- **Bookmarks & going back:** the bookmark button saves the current view (position + zoom). A **Back** button appears bottom right after big jumps or zooms, so you can always return to where you were.
+- **Undo history:** ••• → Undo history lists every change; tap one to jump back or forward to it.
+- **Search:** the magnifier searches typed text, sticky notes, math, circuit labels and PDF text. **Read handwriting** (uses your AI tutor key) makes handwriting searchable too, here and from the library search.
+- **Tags & favourites:** long-press a file → Tags… or Add to favourites; filter with the chips at the top of the library.
+
+## Engineering
+- **Units in math:** `V = 9 V`, `R = 4.7 kΩ`, `I = V/R` → 1.9149 mA; `R1 ∥ R2` or `par(…)`; `colorcode("yellow violet orange")` → 47 kΩ; constants `eps0`, `mu0`, `qe`, `kB`, `c0`, `hP`, `NA`.
+- **Circuit tool** (More tools → Circuit): wires (auto right-angle), resistor, capacitor, inductor, DC/AC/current sources, battery, diode, LED, switch, ground, auto-numbered R1, C1…
+- **Sketch cleanup:** draw a zigzag with the pen and hold still → clean resistor; draw loops → inductor.
+
+## Backup & sync
+- **Backup file:** library → cloud button → Back up library to a file (save it to Files or iCloud Drive). Restore from the same menu. The footer reminds you when it's been a week.
+- **Dropbox sync:** cloud button → Sync with Dropbox… (one-time setup with your own free Dropbox app key, steps shown in the app). Syncs notebooks, PDFs and flashcards between devices.
+
+## Palm rejection
+- Two/three-finger tap undo/redo is **off by default once Apple Pencil is used** (••• → Two-finger tap to undo to change). Big palm-sized touches and touches while the Pencil hovers or was just used are ignored.
+
 ## Put it on your iPad as a web app (no Mac needed)
 
 The app has to be served from a web address once so Safari can install it. After that it runs offline.

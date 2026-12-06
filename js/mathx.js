@@ -12,7 +12,10 @@ export function normalize(src) {
   s = s.replace(/[−–—]/g, "-").replace(/[×·∙⋅]/g, "*").replace(/÷/g, "/").replace(/π/g, "pi").replace(/θ/g, "theta")
     .replace(/∞/g, "Infinity").replace(/≤/g, "<=").replace(/≥/g, ">=").replace(/≠/g, "!=")
     .replace(/√\s*\(/g, "sqrt(").replace(/√\s*([a-zA-Z0-9.]+)/g, "sqrt($1)").replace(/∛\s*\(/g, "cbrt(")
-    .replace(/°/g, " deg").replace(/∫/g, "integral").replace(/\barc(sin|cos|tan)\b/g, "a$1");
+    .replace(/°/g, " deg").replace(/∫/g, "integral").replace(/\barc(sin|cos|tan)\b/g, "a$1")
+    .replace(/Ω/g, "ohm").replace(/[µμ](?=[a-zA-Z])/g, "u").replace(/ε0|ε₀/g, "eps0").replace(/[μµ]0|[μµ]₀/g, "mu0");
+  // parallel resistors: R1 ∥ R2 (or ||) → par(R1, R2)
+  for (let k = 0; k < 6 && /∥|\|\|/.test(s); k++) s = s.replace(/([\w.]+(?:\s+[a-zA-Z]+\b)?)\s*(?:∥|\|\|)\s*([\w.]+(?:\s+[a-zA-Z]+\b)?)/, "par($1, $2)");
   s = s.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿˣʸ]+/g, m => "^(" + [...m].map(c => SUP[c]).join("") + ")");
   s = s.replace(new RegExp(`\\b(${FNS})\\s+([a-zA-Z0-9.]+(?:\\^[a-zA-Z0-9.]+)?)`, "g"), "$1($2)");
   s = s.replace(/\blog\s*\(/g, "log10(").replace(/\bln\s*\(/g, "log(");
@@ -53,7 +56,7 @@ export function splitRelation(s) {
   }
   return null;
 }
-const CONSTS = new Set(["pi", "e", "i", "Infinity", "NaN", "true", "false", "phi", "tau", "E", "PI", "deg", "rad", "to", "in"]);
+const CONSTS = new Set(["pi", "e", "i", "Infinity", "NaN", "true", "false", "phi", "tau", "E", "PI", "deg", "rad", "to", "in", "eps0", "mu0", "qe", "kB", "c0", "hP", "NA"]);
 export function freeSymbols(expr, scope) {
   const m = M(), out = new Set();
   let node; try { node = typeof expr === "string" ? m.parse(expr) : expr; } catch (_) { return out; }
@@ -86,6 +89,7 @@ export function fmtNum(x) {
   const fr = niceFraction(x);
   return fr ? `${fr} ≈ ${M().format(x, { precision: 6 }).replace(/^-/, "−")}` : s;
 }
+function prettyUnit(t) { return t.replace(/([kMGTmunp]?)ohm\b/g, "$1Ω").replace(/(^|[\s(*/])u(?=[A-ZΩa-z])/g, "$1µ").replace(/ \/ /g, "/").replace(/ \* /g, "·"); }
 export function fmt(v) {
   const m = M();
   if (v == null || typeof v === "function") return "";
@@ -95,7 +99,7 @@ export function fmt(v) {
   try {
     if (m.isResultSet && m.isResultSet(v)) return fmt(v.entries[v.entries.length - 1]);
     if (v.isNode) return pretty(v.toString({ implicit: "hide", parenthesis: "auto" }));
-    if (m.isUnit(v)) return m.format(v, { precision: 8 });
+    if (m.isUnit(v)) return prettyUnit(m.format(v, { precision: 5 }));
     if (m.isComplex(v)) return m.format(v, { precision: 8 }).replace(/-/g, "−");
     if (m.isFraction(v)) return m.format(v, { fraction: "ratio" });
     if (m.isMatrix(v) || Array.isArray(v)) return m.format(v, { precision: 6 });
@@ -138,7 +142,18 @@ function install() {
     return s;
   }
   nsum.rawArgs = true;
-  m.import({ integral, limit, series: nsum, log10: x => Math.log10(x), ln: x => Math.log(x), cbrt: x => Math.cbrt(x) }, { override: true });
+  const par = (...xs) => { let s2 = null; for (const x of xs) { const inv = m.divide(1, x); s2 = s2 === null ? inv : m.add(s2, inv); } return m.divide(1, s2); };
+  const COLORS = ["black", "brown", "red", "orange", "yellow", "green", "blue", "violet", "grey", "white"];
+  function colorcode(...bands) {
+    const list = bands.flatMap(b => String(b).toLowerCase().split(/[\s,"']+/)).filter(Boolean).map(b => b === "gray" ? "grey" : b === "purple" ? "violet" : b);
+    const sig = list.filter(b => COLORS.includes(b));
+    if (sig.length < 3) throw new Error("Give at least 3 colour bands, e.g. colorcode(\"brown black red\")");
+    const digits = sig.length >= 4 && list.length >= 5 ? sig.slice(0, 3) : sig.slice(0, 2), mult = sig[digits.length];
+    const val = Number(digits.map(d => COLORS.indexOf(d)).join("")) * Math.pow(10, COLORS.indexOf(mult));
+    return m.unit(val, "ohm");
+  }
+  m.import({ integral, limit, series: nsum, log10: x => Math.log10(x), ln: x => Math.log(x), cbrt: x => Math.cbrt(x), par, colorcode,
+    eps0: m.electricConstant, mu0: m.magneticConstant, qe: m.elementaryCharge, kB: m.boltzmann, c0: m.speedOfLight, hP: m.planckConstant, NA: m.avogadro }, { override: true });
 }
 
 // ---------- solving ----------
@@ -689,3 +704,43 @@ export function drawGraph(ctx, g, scope, W, H, k, theme) {
 }
 const G = (v, a, b) => (v < a ? a : v > b ? b : v);
 export function defaultView(w, h) { const xr = 10, yr = xr * h / w; return { xmin: -xr, xmax: xr, ymin: -yr, ymax: yr }; }
+
+// ---------- practice: a fresh version of a problem with new numbers ----------
+// Replaces whole numbers (not exponents) with nearby random values and keeps
+// versions whose answers come out reasonably tidy.
+export function makeVariant(line, scope) {
+  install();
+  const src = String(line || "");
+  const nums = [];
+  src.replace(/(\^\s*\(?\s*)?(\d+(?:\.\d+)?)/g, (m, pow, num, off) => { if (!pow) nums.push({ off: off + m.length - num.length, len: num.length, val: Number(num) }); return m; });
+  if (!nums.length) return null;
+  const rnd = v => { const span = Math.max(4, Math.round(Math.abs(v) * 0.8)); let x; do { x = Math.round(v + (Math.random() * 2 - 1) * span); } while (x === 0 || x === v && Math.random() < 0.7); return Math.max(1, Math.abs(x)); };
+  let best = null;
+  for (let attempt = 0; attempt < 60; attempt++) {
+    let out = src, shift = 0;
+    for (const n of nums) {
+      const nv = Number.isInteger(n.val) ? rnd(n.val) : +(n.val * (0.5 + Math.random())).toFixed(1);
+      out = out.slice(0, n.off + shift) + nv + out.slice(n.off + n.len + shift);
+      shift += String(nv).length - n.len;
+    }
+    if (out === src) continue;
+    const a = analyze(out);
+    try {
+      if (a.kind === "eq" || a.kind === "solve") {
+        const eq = a.kind === "eq" ? a : (splitRelation(a.body) || { lhs: a.body, rhs: "0" });
+        const vars = [...new Set([...freeSymbols(eq.lhs, scope), ...freeSymbols(eq.rhs, scope)])];
+        if (vars.length !== 1) return { line: out, answer: "" };
+        const roots = realRoots(compileF(`(${eq.lhs})-(${eq.rhs})`, vars[0], scope));
+        if (!roots.length) continue;
+        const tidy = roots.every(r => Number.isInteger(r)) ? 2 : roots.every(r => niceFraction(r) || Number.isInteger(r)) ? 1 : 0;
+        const cand = { line: out, answer: roots.map(r => `${vars[0]} = ${fmtNum(r).replace(/ ≈.*$/, "")}`).join(", "), tidy };
+        if (!best || cand.tidy > best.tidy) best = cand;
+        if (tidy === 2) break;
+      } else {
+        const v = M().evaluate(normalize(out), new Map(scope));
+        return { line: out, answer: fmt(v) };
+      }
+    } catch (_) { continue; }
+  }
+  return best;
+}

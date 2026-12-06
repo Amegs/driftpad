@@ -2,10 +2,19 @@
 import * as db from "./db.js";
 import { $, el, icon, iconBtn, toast, confirmDialog, promptDialog, choiceDialog, modal, menu, pickFile, segmented, shareFiles, safeName, isNative } from "./ui.js";
 import * as editor from "./editor.js";
+import * as STUDY from "./study.js";
+import * as SYNC from "./sync.js";
 
 let nodes = [], folder = null, query = "", filter = "all";
-const FILTERS = [["all", "All"], ["canvas", "Canvases"], ["notebook", "Notebooks"], ["pdf", "PDFs"]];
-const matches = n => filter === "all" || (n.type !== "folder" && (filter === "canvas" ? n.type === "canvas" && n.source !== "pdf" : filter === "pdf" ? n.source === "pdf" : n.type === "doc" && n.source !== "pdf"));
+const FILTERS = [["all", "All"], ["fav", "★ Favourites"], ["canvas", "Canvases"], ["notebook", "Notebooks"], ["pdf", "PDFs"]];
+const matches = n => {
+  if (filter === "all") return true;
+  if (n.type === "folder") return false;
+  if (filter === "fav") return !!n.fav;
+  if (filter.startsWith("tag:")) return (n.tags || []).includes(filter.slice(4));
+  return filter === "canvas" ? n.type === "canvas" && n.source !== "pdf" : filter === "pdf" ? n.source === "pdf" : n.type === "doc" && n.source !== "pdf";
+};
+const allTags = () => [...new Set(nodes.flatMap(n => n.tags || []))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 let sort = (() => { try { return localStorage.getItem("dp2:sort") || "recent"; } catch (_) { return "recent"; } })();
 const FOLDER_COLORS = ["#4C6FFF", "#14A06B", "#E3832A", "#D9455F", "#8B5CF6", "#0EA5B7", "#6B7280"];
 const byId = id => nodes.find(n => n.id === id);
@@ -15,7 +24,8 @@ export async function showHome() {
   nodes = await db.all("nodes");
   if (folder && !byId(folder)) folder = null;
   render();
-  updateStorage();
+  updateStorage(); updateDue();
+  if (SYNC.dbx.connected() && Date.now() - SYNC.dbx.last() > 3 * 60000) doSync(true);
 }
 
 function kids(pid) { return nodes.filter(n => (n.parent || null) === pid); }
@@ -39,6 +49,8 @@ function render() {
   title.textContent = query ? `Results for “${query}”` : folder ? byId(folder).name : "Library";
   const chips = $("#hFilters"); chips.innerHTML = "";
   for (const [v, label] of FILTERS) chips.append(el("button", { class: "chip", "aria-pressed": String(filter === v), text: label, onclick: () => { filter = v; render(); } }));
+  const tags = allTags();
+  if (tags.length) { chips.append(el("span", { class: "chip-sep" })); for (const t of tags) chips.append(el("button", { class: "chip tag", "aria-pressed": String(filter === "tag:" + t), text: "# " + t, onclick: () => { filter = filter === "tag:" + t ? "all" : "tag:" + t; render(); } })); }
 
   // recents
   const recent = $("#hRecent"); recent.innerHTML = "";
@@ -54,7 +66,7 @@ function render() {
 
   const grid = $("#hGrid"); grid.innerHTML = "";
   let list;
-  if (query) { const q = query.toLowerCase(); list = sorted(nodes.filter(n => n.name.toLowerCase().includes(q))); }
+  if (query) { const q = query.toLowerCase(); list = sorted(nodes.filter(n => n.name.toLowerCase().includes(q) || (n.tags || []).some(t => t.toLowerCase().includes(q)) || (n.text || "").toLowerCase().includes(q))); }
   else list = sorted(filter === "all" ? kids(folder) : nodes.filter(n => n.type !== "folder" && (folder ? descendants(folder).includes(n) : true)));
   list = list.filter(matches);
   $("#hAllTitle").hidden = !(!folder && !query && list.length && recent.childElementCount);
@@ -88,12 +100,16 @@ function thumbFor(n) {
   } else if (n.thumb) {
     box.append(el("img", { src: n.thumb, alt: "", loading: "lazy", draggable: "false" }));
   } else box.append(el("span", { class: "thumb-ph", html: icon(n.type === "canvas" ? "canvas" : n.source === "pdf" ? "pdf" : "notebook") }));
+  if (n.fav) box.append(el("span", { class: "fav-badge", "aria-label": "Favourite", html: icon("star") }));
   return box;
 }
 function metaFor(n) {
   if (n.type === "folder") return "Folder";
   const kind = n.type === "canvas" ? "Canvas" : n.source === "pdf" ? "PDF" : "Notebook";
-  return `${kind} · ${fmtDate(n.updated)}`;
+  const tags = (n.tags || []).slice(0, 2).map(t => "#" + t).join(" ");
+  let hit = "";
+  if (query && n.text && !n.name.toLowerCase().includes(query.toLowerCase())) { const i = n.text.toLowerCase().indexOf(query.toLowerCase()); if (i >= 0) hit = " · “…" + n.text.slice(Math.max(0, i - 12), i + query.length + 18).replace(/\s+/g, " ") + "…”"; }
+  return `${kind} · ${fmtDate(n.updated)}${tags ? " · " + tags : ""}${hit}`;
 }
 function card(n, compact) {
   const more = iconBtn("more", `Options for ${n.name}`, { class: "ib card-more" });
@@ -122,13 +138,15 @@ function cardMenu(n, anchor) {
     { label: "Move to…", icon: "move", action: () => moveNode(n) }
   ];
   if (n.type === "folder") items.push({ label: "Colour", icon: "palette", action: () => colorNode(n) });
-  else items.push({ label: "Share…", icon: "share", action: () => shareNode(n) }, { label: "Duplicate", icon: "copy", action: () => duplicateNode(n) });
+  else items.push({ label: n.fav ? "Remove from favourites" : "Add to favourites", icon: "star", action: async () => { n.fav = !n.fav; await save(n); render(); } },
+    { label: "Tags…", icon: "tag", action: () => tagNode(n) },
+    { label: "Share…", icon: "share", action: () => shareNode(n) }, { label: "Duplicate", icon: "copy", action: () => duplicateNode(n) });
   items.push("sep", { label: "Delete", icon: "trash", danger: true, action: () => deleteNode(n) });
   menu(anchor, items, { align: "right" });
 }
 
 // ---------- actions ----------
-async function save(n) { await db.put("nodes", n); const i = nodes.findIndex(x => x.id === n.id); if (i >= 0) nodes[i] = n; else nodes.push(n); }
+async function save(n) { n.meta = Date.now(); await db.put("nodes", n); const i = nodes.findIndex(x => x.id === n.id); if (i >= 0) nodes[i] = n; else nodes.push(n); }
 async function openNode(n) {
   if (n.type === "folder") { folder = n.id; query = ""; $("#hSearch").value = ""; render(); window.scrollTo(0, 0); return; }
   n.opened = Date.now(); await save(n);
@@ -158,6 +176,21 @@ async function importDriftpad() {
     const n = await importBundle(file, folder);
     nodes.push(n); render(); toast(`Imported “${n.name}”`);
   } catch (e) { toast(e.message || "That file couldn't be imported."); }
+}
+async function tagNode(n) {
+  const cur = new Set(n.tags || []);
+  const res = await modal((box, done) => {
+    const inp = el("input", { class: "field", id: "tagNew", placeholder: "New tag, e.g. EECE 1070", maxlength: "40", autocapitalize: "off" });
+    const list = el("div", { class: "tag-list" });
+    const draw = () => { list.innerHTML = ""; for (const t of [...new Set([...allTags(), ...cur])].sort()) { const b = el("button", { class: "chip tag", "aria-pressed": String(cur.has(t)), text: "# " + t }); b.onclick = () => { cur.has(t) ? cur.delete(t) : cur.add(t); draw(); }; list.append(b); } if (!list.childElementCount) list.append(el("p", { class: "empty-note", text: "No tags yet. Type one below, e.g. a course code." })); };
+    const add = () => { const v = inp.value.trim().replace(/^#/, ""); if (v) { cur.add(v); inp.value = ""; draw(); } };
+    inp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); add(); } });
+    draw();
+    box.append(el("h2", { text: `Tags for “${n.name}”` }), list, el("div", { class: "tag-add" }, inp, el("button", { class: "btn", text: "Add", onclick: add })),
+      el("div", { class: "actions" }, el("button", { class: "btn", text: "Cancel", onclick: () => done(null) }), el("button", { class: "btn primary", text: "Save", onclick: () => { add(); done([...cur]); } })));
+  });
+  if (!res) return;
+  n.tags = res; await save(n); render();
 }
 async function renameNode(n) { const v = await promptDialog({ title: n.type === "folder" ? "Rename folder" : "Rename", value: n.name }); if (!v) return; n.name = v; await save(n); render(); }
 async function colorNode(n) {
@@ -202,7 +235,8 @@ async function deleteNode(n) {
     ok: "Delete", danger: true
   });
   if (!ok) return;
-  for (const d of [n, ...sub]) { await db.del("nodes", d.id); if (d.type !== "folder") await db.del("content", d.id); try { localStorage.removeItem("dp2:cam:" + d.id); } catch (_) {} }
+  for (const d of [n, ...sub]) { await db.del("nodes", d.id); if (d.type !== "folder") { await db.del("content", d.id); await STUDY.deleteCardsOf(d.id); } try { localStorage.removeItem("dp2:cam:" + d.id); } catch (_) {} }
+  SYNC.noteDeleted([n, ...sub].map(d => d.id));
   nodes = nodes.filter(x => x.id !== n.id && !sub.includes(x));
   render(); db.collectGarbage().then(updateStorage);
 }
@@ -290,15 +324,92 @@ function newMenu(anchor) {
 }
 async function updateStorage() {
   const n = $("#hStorage"); if (!n) return;
-  try {
-    const est = await navigator.storage.estimate();
-    const mb = (est.usage || 0) / 1048576;
-    n.textContent = `${mb < 1 ? "<1" : Math.round(mb)} MB used on this device`;
-  } catch (_) { n.textContent = ""; }
+  let txt = "";
+  try { const est = await navigator.storage.estimate(); const mb = (est.usage || 0) / 1048576; txt = `${mb < 1 ? "<1" : Math.round(mb)} MB used on this device`; } catch (_) {}
+  const lastB = (() => { try { return JSON.parse(localStorage.getItem("dp2:lastBackup") || "0"); } catch (_) { return 0; } })();
+  const synced = SYNC.dbx.connected() ? SYNC.dbx.last() : 0;
+  n.innerHTML = "";
+  n.append(document.createTextNode(txt));
+  if (synced) n.append(document.createTextNode(` · Synced with Dropbox ${fmtAgo(synced)}`));
+  else if (nodes.some(x => x.type !== "folder")) {
+    const old = !lastB || Date.now() - lastB > 7 * 864e5;
+    n.append(document.createTextNode(lastB ? ` · Last backup ${fmtAgo(lastB)}` : " · Not backed up yet"));
+    if (old) n.append(document.createTextNode(" · "), el("button", { class: "linkbtn", text: "Back up now", onclick: backupNow }));
+  }
 }
+const fmtAgo = t => { const s2 = (Date.now() - t) / 1000; return s2 < 90 ? "just now" : s2 < 3600 ? `${Math.round(s2 / 60)} min ago` : s2 < 86400 ? `${Math.round(s2 / 3600)} h ago` : fmtDate(t); };
+async function updateDue() {
+  const b = $("#hDue"); if (!b) return;
+  const due = (await STUDY.dueCards()).length;
+  b.hidden = !due; b.textContent = due > 99 ? "99+" : String(due);
+}
+async function studyAll() {
+  const due = await STUDY.dueCards();
+  if (!due.length) { const all = (await STUDY.cardsFor()).length; toast(all ? "No cards due right now. Come back later." : "No flashcards yet. In a note, lasso something and tap Flashcard."); return; }
+  STUDY.review(due, new Map(nodes.map(x => [x.id, x.name])), () => { updateDue(); if (SYNC.dbx.connected()) doSync(true); });
+}
+async function backupNow() {
+  toast("Packing your library…", 60000);
+  try {
+    const blob = await SYNC.exportLibrary();
+    toast("Backup ready", 1200);
+    await shareFiles([{ blob, name: `Driftpad backup ${new Date().toISOString().slice(0, 10)}.driftpadlib` }]);
+    updateStorage();
+  } catch (e) { toast("Backup failed: " + (e.message || e)); }
+}
+async function restoreBackup() {
+  const file = await pickFile(""); if (!file) return;
+  const ok = await confirmDialog({ title: "Restore from backup?", body: "Notebooks from the backup are added. Ones you already have are only replaced if the backup's copy is newer. Nothing else is deleted.", ok: "Restore" });
+  if (!ok) return;
+  toast("Restoring…", 60000);
+  try { const r = await SYNC.importLibrary(file); await showHome(); toast(`Restored: ${r.added} added, ${r.updated} updated, ${r.kept} already up to date`, 4000); }
+  catch (e) { toast(e.message || "That backup couldn't be restored."); }
+}
+let syncBusy = false;
+async function doSync(silent) {
+  if (syncBusy) return; syncBusy = true;
+  const st = $("#hStorage");
+  try {
+    const r = await SYNC.sync(t => { if (!silent && st) st.textContent = t; });
+    nodes = await db.all("nodes"); render();
+    if (!silent) toast(`Synced: ${r.pushed} sent, ${r.pulled} received${r.removed ? `, ${r.removed} removed` : ""}`, 2500);
+  } catch (e) { if (!silent) toast("Sync failed: " + (e.message || e), 5000); }
+  finally { syncBusy = false; updateStorage(); updateDue(); }
+}
+async function setupDropbox() {
+  const key0 = SYNC.dbx.key();
+  await modal((box, done) => {
+    const key = el("input", { class: "field", id: "dbxKey", value: key0, placeholder: "App key", autocapitalize: "off", autocomplete: "off" });
+    const code = el("input", { class: "field", id: "dbxCode", placeholder: "Paste the code Dropbox shows you", autocapitalize: "off", autocomplete: "off" });
+    const status = el("p", { class: "help-text" });
+    const open = el("button", { class: "btn", text: "1. Open Dropbox", onclick: async () => { if (!key.value.trim()) { status.textContent = "Paste your app key first."; return; } const url = await SYNC.authURL(key.value); window.open(url, "_blank", "noopener"); status.textContent = "Allow access in the Dropbox page, copy the code it shows, then paste it below."; } });
+    const fin = el("button", { class: "btn primary", text: "2. Connect", onclick: async () => { status.textContent = "Connecting…"; try { await SYNC.finishAuth(code.value); done(true); toast("Dropbox connected. Syncing…"); doSync(false); } catch (e) { status.textContent = "Didn't work: " + (e.message || e) + ". Open Dropbox again to get a fresh code."; } } });
+    box.append(el("h2", { text: "Sync with Dropbox" }),
+      el("p", { text: "Keeps your notebooks, PDFs and flashcards the same on every device where you connect the same Dropbox. One-time setup, about 5 minutes:" }),
+      el("ol", { class: "steps" },
+        el("li", {}, "On a computer or here, open ", el("a", { href: "https://www.dropbox.com/developers/apps/create", target: "_blank", rel: "noopener", text: "dropbox.com/developers/apps/create" }), ". Choose ", el("b", { text: "Scoped access" }), " and ", el("b", { text: "App folder" }), ", give it any name (e.g. Driftpad-yourname) and create it."),
+        el("li", {}, "In the app's ", el("b", { text: "Permissions" }), " tab, tick ", el("b", { text: "files.content.write" }), " and ", el("b", { text: "files.content.read" }), ", then Submit."),
+        el("li", {}, "In the ", el("b", { text: "Settings" }), " tab, copy the ", el("b", { text: "App key" }), " and paste it here.")),
+      el("label", { class: "flabel", for: "dbxKey", text: "App key" }), key, el("div", { class: "actions left" }, open),
+      el("label", { class: "flabel", for: "dbxCode", text: "Code from Dropbox" }), code, status,
+      el("div", { class: "actions" }, el("button", { class: "btn", text: "Cancel", onclick: () => done(null) }), fin));
+  });
+  updateStorage();
+}
+function cloudMenu(anchor) {
+  const items = [];
+  if (SYNC.dbx.connected()) items.push({ label: "Sync now", icon: "cloud", action: () => doSync(false) }, { label: "Disconnect Dropbox", icon: "close", action: () => { SYNC.dbx.disconnect(); updateStorage(); toast("Dropbox disconnected. Your notes stay on this device."); } });
+  else items.push({ label: "Sync with Dropbox…", icon: "cloud", action: setupDropbox });
+  items.push("sep", { label: "Back up library to a file", icon: "share", action: backupNow }, { label: "Restore from a backup file", icon: "download", action: restoreBackup });
+  menu(anchor, items, { align: "right" });
+}
+export function syncSoon() { if (SYNC.dbx.connected()) setTimeout(() => doSync(true), 1500); }
 
 export function initHome() {
   $("#hNew").addEventListener("click", e => newMenu(e.currentTarget));
+  $("#hStudy").addEventListener("click", studyAll);
+  $("#hCloud").addEventListener("click", e => cloudMenu(e.currentTarget));
+  window.addEventListener("online", () => { if (SYNC.dbx.connected() && !document.body.classList.contains("editing")) doSync(true); });
   $("#hSort").addEventListener("click", e => menu(e.currentTarget, [
     { label: (sort === "recent" ? "✓ " : "") + "Last edited", icon: "sort", action: () => { sort = "recent"; try { localStorage.setItem("dp2:sort", sort); } catch (_) {} render(); } },
     { label: (sort === "name" ? "✓ " : "") + "Name", icon: "sort", action: () => { sort = "name"; try { localStorage.setItem("dp2:sort", sort); } catch (_) {} render(); } }
