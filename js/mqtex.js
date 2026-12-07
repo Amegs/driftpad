@@ -154,3 +154,44 @@ export function textToLatex(text, CAS) {
     return conv(norm);
   } catch (_) { return `\\text{${s.replace(/[{}\\]/g, "")}}`; }
 }
+
+// LaTeX --> readable text for drawing on the canvas: \frac{x^{3}}{3} --> x³/3, \int_{0}^{1} --> ∫₀¹
+const SUP_T = { "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹", "+": "⁺", "-": "⁻", "−": "⁻", "n": "ⁿ", "x": "ˣ", "i": "ⁱ", "(": "⁽", ")": "⁾", "=": "⁼" };
+const SUB_T = { "0": "₀", "1": "₁", "2": "₂", "3": "₃", "4": "₄", "5": "₅", "6": "₆", "7": "₇", "8": "₈", "9": "₉", "+": "₊", "-": "₋", "−": "₋", "=": "₌", "(": "₍", ")": "₎" };
+const UNI = { pi: "π", theta: "θ", alpha: "α", beta: "β", gamma: "γ", delta: "δ", Delta: "Δ", lambda: "λ", mu: "μ", sigma: "σ", omega: "ω", Omega: "Ω", phi: "φ", tau: "τ", rho: "ρ", epsilon: "ε", infty: "∞",
+  cdot: "·", times: "×", pm: "±", to: "→", rightarrow: "→", Rightarrow: "⇒", approx: "≈", ne: "≠", neq: "≠", le: "≤", leq: "≤", ge: "≥", geq: "≥", int: "∫", quad: "   ", qquad: "     " };
+export function texToPlain(src) {
+  const s = String(src || "");
+  let i = 0, out = "";
+  const readGroup = () => { let depth = 1, j = i; while (j < s.length && depth) { if (s[j] === "\\") { j += 2; continue; } if (s[j] === "{") depth++; else if (s[j] === "}") depth--; j++; } const inner = s.slice(i, j - 1); i = j; return inner; };
+  const readCmd = () => { let j = i + 1; if (!/[a-zA-Z]/.test(s[j] || "")) { const c = s.slice(i, j + 1); i = j + 1; return c; } while (j < s.length && /[a-zA-Z]/.test(s[j])) j++; const c = s.slice(i, j); i = j; return c; };
+  const readArg = () => { while (s[i] === " ") i++; if (s[i] === "{") { i++; return readGroup(); } if (s[i] === "\\") return readCmd(); return s[i++] || ""; };
+  const simple = t => /^[\w.πθ⁰¹²³⁴⁵⁶⁷⁸⁹ⁿˣ√∞]+$/.test(t) || /^[a-zA-Z]+\([^()]*\)$/.test(t) || /^\(.*\)$/.test(t) && !/\)\s*[^)]*\(/.test(t.slice(1, -1));
+  const wrap = t => simple(t) ? t : `(${t})`;
+  const script = (t, map, mark) => { t = t.trim(); return t && [...t].every(ch => map[ch]) ? [...t].map(ch => map[ch]).join("") : (t.length === 1 ? mark + t : `${mark}(${t})`); };
+  while (i < s.length) {
+    const c = s[i];
+    if (c === "\\") {
+      const cmd = readCmd(), name = cmd.slice(1);
+      if (cmd === "\\ " || cmd === "\\," || cmd === "\\;" || cmd === "\\:" || cmd === "\\!") { out += " "; continue; }
+      if (cmd === "\\{" || cmd === "\\}") { out += cmd[1]; continue; }
+      if (name === "frac") { const a = texToPlain(readArg()), b = texToPlain(readArg()); out += a === "d" && /^d\w$/.test(b) ? `d/${b} ` : `${wrap(a)}/${wrap(b)} `; continue; }
+      if (name === "sqrt") { let n = ""; if (s[i] === "[") { const j = s.indexOf("]", i); n = s.slice(i + 1, j); i = j + 1; } const a = texToPlain(readArg()); out += (n ? script(n, SUP_T, "^") : "") + "√" + wrap(a); continue; }
+      if (name === "left" || name === "right") { if (s.startsWith("\\{", i) || s.startsWith("\\}", i)) { out += s[i + 1]; i += 2; } else if (s[i] === ".") i++; else out += s[i++] || ""; continue; }
+      if (name === "lim") { out += "lim "; if (s[i] === "_") { i++; out += " " + texToPlain(readArg()) + " "; } continue; }
+      if (name === "operatorname" || name === "text" || name === "textrm" || name === "mathrm") { out += texToPlain(readArg()); continue; }
+      if (name === "displaystyle" || name === "limits") continue;
+      if (UNI[name]) { out += UNI[name]; continue; }
+      out += name; continue;
+    }
+    if (c === "^") { i++; out += script(texToPlain(readArg()), SUP_T, "^"); if (/[\w(\\]/.test(s[i] || "") && /[∫⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉]$/.test(out) && /∫\S*$/.test(out)) out += " "; continue; }
+    if (c === "_") { i++; out += script(texToPlain(readArg()), SUB_T, "_"); continue; }
+    if (c === "{") { i++; out += texToPlain(readGroup()); continue; }
+    if (c === "}") { i++; continue; }
+    if (c === "~") { i++; out += " "; continue; }
+    if (c === "-") { out += "−"; i++; continue; }
+    if (c === "*") { out += "·"; i++; continue; }
+    out += c; i++;
+  }
+  return out.replace(/\s+/g, " ").replace(/\s*([=≈⇒])\s*/g, " $1 ").replace(/,(?=\S)/g, ", ").replace(/\s*([+−±])\s*/g, " $1 ").replace(/([(\[⁽])\s*([+−]) /g, "$1$2").replace(/(^|[,=→]) ?([+−]) /g, (m, a, b) => a ? a + " " + b : b).replace(/\s+,/g, ",").replace(/→\s+/g, "→").replace(/\s+([)\]])/g, "$1").replace(/\s+/g, " ").trim();
+}

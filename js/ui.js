@@ -199,9 +199,10 @@ export function menu(anchor, items, opts = {}) {
 document.addEventListener("pointerdown", e => { if (openMenu && !openMenu.contains(e.target)) closeMenu(); }, true);
 
 // ---- files -----------------------------------------------------------------------------
-export function pickFile(accept, multiple = false) {
+export function pickFile(accept, multiple = false, capture = null) {
   return new Promise(resolve => {
     const inp = el("input", { type: "file", accept: accept || null, style: { position: "fixed", left: "-1000px" } });
+    if (capture) inp.setAttribute("capture", capture); // "environment" --> opens the back camera straight away
     if (multiple) inp.multiple = true;
     inp.addEventListener("change", () => { resolve(multiple ? [...inp.files] : inp.files[0] || null); inp.remove(); });
     inp.addEventListener("cancel", () => { resolve(multiple ? [] : null); inp.remove(); });

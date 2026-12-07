@@ -500,3 +500,14 @@ ol.steps a { color: var(--accent); }
 .mpanel .mq-math-mode .mq-empty { background: color-mix(in srgb, var(--fg) 12%, transparent); }
 .mpanel .mq-math-mode:not(.mq-focused) .mq-empty { background: transparent; width: 0; padding: 0; }
 .mpanel .mq-math-mode:not(.mq-editable-field) .mq-empty { display: none; }
+/* photo of an equation --> stays at the top of the panel so you can compare */
+.mp-photo { flex: none; position: relative; padding: 8px 10px; border-bottom: 1px solid var(--line-2); display: flex; gap: 10px; align-items: center; }
+.mp-photo img { max-height: 90px; max-width: 70%; border-radius: 10px; object-fit: contain; background: #fff; }
+.mp-photo p { margin: 0; font-size: 12.5px; color: var(--muted); flex: 1; }
+.mp-photo .ib { position: absolute; top: 6px; right: 6px; }
+.crop { display: flex; flex-direction: column; gap: 10px; }
+.crop-stage { position: relative; align-self: center; touch-action: none; user-select: none; -webkit-user-select: none; }
+.crop-stage img, .crop-stage canvas { display: block; max-width: min(78vw, 640px); max-height: 56vh; border-radius: 10px; }
+.crop-box { position: absolute; border: 2px solid var(--accent); box-shadow: 0 0 0 9999px rgba(0,0,0,.45); border-radius: 6px; pointer-events: none; }
+.crop-tools { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+.dialog.wide { width: min(720px, calc(100vw - 24px)); max-width: none; }

@@ -3,10 +3,10 @@ import * as db from "./db.js";
 import * as G from "./geom.js";
 import * as pdfm from "./pdfm.js";
 import * as MX from "./mathx.js";
-import { latexToText, textToLatex } from "./mqtex.js";
+import { latexToText, textToLatex, texToPlain } from "./mqtex.js";
 import * as STUDY from "./study.js";
 import * as CIR from "./circuit.js";
-import { $, el, icon, iconBtn, toast, confirmDialog, promptDialog, menu, closeMenu, pickFile, shareFiles, safeName, segmented, modal } from "./ui.js";
+import { $, el, icon, iconBtn, toast, confirmDialog, promptDialog, menu, closeMenu, pickFile, choiceDialog, shareFiles, safeName, segmented, modal } from "./ui.js";
 
 // ---------- constants + preferences ----------
 const FONT = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
@@ -68,7 +68,8 @@ function ink(col, adapt) {
 // ---------- items ----------
 function mathLayout(it) {
   const res = (S.mathRes && S.mathRes.get(it.id)) || [];
-  const key = it.lines.join("\n") + "|" + it.size + "|" + res.map(r => r.cls + r.show).join("\n");
+  const cs = canvasStepRows(it);
+  const key = it.lines.join("\n") + "|" + it.size + "|" + res.map(r => r.cls + r.show).join("\n") + "|" + cs.join(",") + "|" + cs.map(i => res[i] && res[i].steps ? res[i].steps.length : 0).join(",");
   if (it._m && it._m.k === key) return it._m;
   const size = it.size, lh = size * 1.5, rows = []; let w = 0;
   it.lines.forEach((line, i) => {
@@ -78,8 +79,31 @@ function mathLayout(it) {
     if (r.show) { mctx.font = r.cls === "note" ? `italic 400 ${size * 0.6}px ${FONT}` : `500 ${size * 0.86}px ${MATH_FONT}`; rw = mctx.measureText(r.show).width; }
     rows.push({ expr, ew, r }); w = Math.max(w, ew + (r.show ? size * 0.75 + rw : 0));
   });
-  it._m = { k: key, w: Math.max(w, size * 2), h: Math.max(1, it.lines.length) * lh, lh, rows };
+  let h = Math.max(1, it.lines.length) * lh;
+  const steps = [], stepTop = h + size * 0.35;
+  if (cs.length) {
+    // steps under the block --> titles in small sans, maths in the same serif as the block
+    const fonts = { head: `650 ${size * 0.46}px ${FONT}`, title: `600 ${size * 0.5}px ${FONT}`, text: `400 ${size * 0.46}px ${FONT}`, rule: `italic 400 ${size * 0.6}px ${MATH_FONT}`, math: `400 ${size * 0.72}px ${MATH_FONT}`, final: `600 ${size * 0.76}px ${MATH_FONT}` };
+    const sizes = { head: 0.46, title: 0.5, text: 0.46, rule: 0.6, math: 0.72, final: 0.76 };
+    let y = stepTop;
+    const push = (t, text, d) => { if (!text || steps.length > 400) return; const fs = size * sizes[t], lhh = fs * (t === "title" || t === "head" ? 1.7 : 1.45); mctx.font = fonts[t]; const x = size * 0.45 + d * size * 0.9; steps.push({ t, text, x, y: y + lhh / 2, font: fonts[t] }); y += lhh; w = Math.max(w, x + mctx.measureText(text).width); };
+    const many = cs.length > 1 || it.lines.filter(l => l.trim()).length > 1;
+    for (const i of cs) {
+      const r = res[i];
+      if (many) push("head", `STEPS · LINE ${i + 1}`, 0);
+      const walk = (list, d) => { for (const st of list) { push("title", st.title, d); if (st.text) push("text", st.text, d); if (st.rule) push("rule", texToPlain(st.rule), d); if (st.note) push("text", texToPlain(st.note), d); if (st.math) push(st.final ? "final" : "math", texToPlain(st.math), d); if (st.sub) walk(st.sub, d + 1); } };
+      walk(r.steps, 0); y += size * 0.4;
+    }
+    h = y;
+  }
+  it._m = { k: key, w: Math.max(w, size * 2), h, lh, rows, steps, stepTop };
   return it._m;
+}
+// which lines of a block show their steps on the canvas
+function canvasStepRows(it) {
+  if (!it.cSteps) return [];
+  const res = (S.mathRes && S.mathRes.get(it.id)) || [];
+  return Object.keys(it.cSteps).filter(k => it.cSteps[k]).map(Number).filter(i => res[i] && res[i].steps && res[i].steps.length).sort((a, b) => a - b);
 }
 function wrapText(it, maxW, fs) {
   const key = it.text + "|" + maxW + "|" + fs;
@@ -363,6 +387,16 @@ function drawItem(c, it, adapt, lightUnder, alpha = 1, scale = 1) {
       c.fillStyle = r.cls === "ok" ? "#1E9A62" : r.cls === "bad" ? "#D63A40" : r.cls === "err" ? "#E07B00" : r.cls === "note" ? (adapt ? "#8F95A6" : "#8A90A2") : (adapt ? "#93A6FF" : "#2F55E8");
       c.fillText(r.show, row.ew + it.size * 0.75, y);
     });
+    if (L.steps && L.steps.length) {
+      const accent = adapt ? "#93A6FF" : "#2F55E8", muted = adapt ? "#8F95A6" : "#7A8093";
+      c.fillStyle = adapt ? "rgba(138,152,255,.22)" : "rgba(58,78,240,.14)";
+      c.fillRect(0, L.stepTop, 2, Math.max(4, L.h - L.stepTop - it.size * 0.3));
+      for (const st of L.steps) {
+        c.font = st.font;
+        c.fillStyle = st.t === "head" ? accent : st.t === "title" ? ink(it.col, adapt) : st.t === "text" ? muted : st.t === "rule" ? (adapt ? "#A9B5FF" : "#4F63E6") : st.t === "final" ? accent : ink(it.col, adapt);
+        c.fillText(st.text, st.x, st.y);
+      }
+    }
     c.globalAlpha = 1; return;
   }
   if (it.t === "gr") {
@@ -650,7 +684,7 @@ function selScreenBox() {
 }
 
 // ---------- history ----------
-const SNAP_KEYS = ["ox", "oy", "u", "rot", "col", "fill", "text", "size", "sw", "pg", "_pgx", "_pgy", "z", "ly", "lines", "tex", "fmt", "rowFmt", "check", "rows", "params", "view", "view3", "open", "w", "h"];
+const SNAP_KEYS = ["ox", "oy", "u", "rot", "col", "fill", "text", "size", "sw", "pg", "_pgx", "_pgy", "z", "ly", "lines", "tex", "fmt", "rowFmt", "cSteps", "check", "rows", "params", "view", "view3", "open", "w", "h"];
 function cleanData(v) {
   if (Array.isArray(v)) return v.map(cleanData);
   if (v && typeof v === "object" && !ArrayBuffer.isView(v)) { const o = {}; for (const k in v) if (k[0] !== "_") o[k] = cleanData(v[k]); return o; }
@@ -2064,6 +2098,7 @@ function openSettings(anchor) {
 function openInsertMenu(anchor) {
   const items = [
     { label: "Math block", icon: "math", action: () => { setTool("math"); openMath(null, s2w(W / 2 - 120, H / 2 - 40)); } },
+    { label: "Equation from a photo", icon: "image", action: () => { setTool("math"); openMath(null, s2w(W / 2 - 120, H / 2 - 40)); if (mathEd) photoMenu($("#mpCam")); } },
     { label: "Graph", icon: "graph", action: () => createGraph([], W / 2, H / 2) },
     { label: "Sticky note", icon: "sticky", action: () => newNote(s2w(W / 2, H / 2)) },
     "sep",
@@ -2231,6 +2266,7 @@ function makeMathRow(i) {
     }));
     const L = it.tex[i] != null && it.tex[i] !== "" ? it.tex[i] : it.lines[i].trim() ? textToLatex(it.lines[i], MX.CAS) : "";
     mf.latex(L); it.tex[i] = mf.latex();
+    if (!it.tex[i] && L && it.lines[i].trim()) { mf.latex(textToLatex(it.lines[i], MX.CAS)); it.tex[i] = mf.latex(); } // MathQuill couldn't read that LaTeX --> rebuild it from the plain text
     const ta = field.querySelector("textarea");
     if (ta) {
       if (prefs.mathKb) ta.setAttribute("inputmode", "none");
@@ -2252,11 +2288,12 @@ function insertMathRow(at, text) {
   const it = mathEd.it;
   it.lines.splice(at, 0, text || ""); it.tex.splice(at, 0, null);
   if (it.rowFmt) it.rowFmt = shiftKeys(it.rowFmt, at, 1);
+  if (it.cSteps) it.cSteps = shiftKeys(it.cSteps, at, 1);
   mathChanged(true); buildMathPanel(); focusRow(at);
 }
 function deleteMathRow(i, focusPrev) {
   const it = mathEd.it;
-  if (it.lines.length <= 1) { it.lines = [""]; it.tex = [""]; } else { it.lines.splice(i, 1); it.tex.splice(i, 1); if (it.rowFmt) it.rowFmt = shiftKeys(it.rowFmt, i, -1); }
+  if (it.lines.length <= 1) { it.lines = [""]; it.tex = [""]; } else { it.lines.splice(i, 1); it.tex.splice(i, 1); if (it.rowFmt) it.rowFmt = shiftKeys(it.rowFmt, i, -1); if (it.cSteps) it.cSteps = shiftKeys(it.cSteps, i, -1); }
   mathEd.open = new Set([...mathEd.open].filter(k => k !== i).map(k => k > i ? k - 1 : k));
   mathChanged(true); buildMathPanel(); focusRow(focusPrev ? i - 1 : i);
 }
@@ -2289,6 +2326,10 @@ function refreshMathPanel() {
     if (r.steps && r.steps.length) {
       const open = mathEd.open.has(i);
       out.append(el("button", { class: "mp-act" + (open ? " on" : ""), text: open ? "Hide steps" : "Steps", onclick: () => { open ? mathEd.open.delete(i) : mathEd.open.add(i); refreshMathPanel(); } }));
+    }
+    if (r.steps && r.steps.length) {
+      const on = !!(it.cSteps && it.cSteps[i]);
+      out.append(el("button", { class: "mp-act" + (on ? " on" : ""), text: on ? "✓ On canvas" : "On canvas", title: "Show these steps on the canvas under the block", onclick: () => setCanvasSteps(it, [i], !on) }));
     }
     if (r.sym) out.append(el("button", { class: "mp-act", text: "Use", title: "Put this result on a new line so you can keep working with it", onclick: () => useResult(i, r) }));
     if (r.hint) extra.append(el("p", { class: "mp-hint", text: "Why ✗: " + r.hint }));
@@ -2351,6 +2392,12 @@ function texEl(latex, cls) {
   else span.textContent = latex.replace(/\\left|\\right|\\,|\\quad/g, " ").replace(/\\frac\{([^}]*)\}\{([^}]*)\}/g, "($1)/($2)").replace(/[{}\\]/g, "");
   return span;
 }
+function setCanvasSteps(it, rows, on) {
+  it.cSteps = Object.assign({}, it.cSteps || {});
+  for (const i of rows) { if (on) it.cSteps[i] = true; else delete it.cSteps[i]; }
+  if (!Object.keys(it.cSteps).length) delete it.cSteps;
+  invalidateShape(it); invalidate(); markDirty(); refreshMathPanel();
+}
 function useResult(i, r) {
   const it = mathEd.it; let text = r.sym;
   const m = /^([A-Za-z])(\(.*?\))\s*=\s*(.*)$/.exec(text);
@@ -2389,6 +2436,9 @@ function mathMoreMenu(anchor) {
     { label: it.practice ? (it.practice.shown ? "Hide the answer" : "Show the answer") : "Practice with new numbers", icon: "practice", action: () => { if (it.practice) { it.practice.shown = !it.practice.shown; S.mathSig = ""; mathChanged(true); markDirty(); } else practiceFrom(it); } },
     { label: "Ask the tutor", icon: "math", action: () => { const t = $("#mcTutor"); t.hidden = false; kbTarget = $("#mtQ"); if (!aiReady()) askTutor(); else $("#mtQ").focus(); } },
     { label: "Put the graph on the canvas", icon: "graph", action: () => graphFromMath(it) },
+    (() => { const res = S.mathRes.get(it.id) || [], withSteps = res.map((r, i) => r && r.steps && r.steps.length ? i : -1).filter(i => i >= 0), allOn = withSteps.length && withSteps.every(i => it.cSteps && it.cSteps[i]);
+      return { label: allOn ? "Hide steps from the canvas" : "Show all steps on the canvas", icon: "eye", disabled: !withSteps.length, action: () => setCanvasSteps(it, withSteps, !allOn) }; })(),
+    { label: "Read an equation from a photo", icon: "image", action: () => photoMenu($("#mpCam")) },
     "sep",
     { label: prefs.mathPlain ? "Use typed math (fractions, powers)" : "Use plain text input", icon: "keyboard", action: () => { prefs.mathPlain = !prefs.mathPlain; savePrefs(); buildMathPanel(); focusRow(mathEd.focus); } },
     { label: "What can I type?", icon: "page", action: mathHelp }
@@ -2437,12 +2487,122 @@ function bindMathGraph() {
   $("#mpGReset").addEventListener("click", () => { if (mathEd && mathEd.g) { const b = $("#mpGraph"); mathEd.g.view = MX.defaultView(b.clientWidth || 360, 220); delete mathEd.g.view3; redraw(); } });
   $("#mpGPlace").addEventListener("click", () => { if (mathEd) graphFromMath(mathEd.it, mathEd.g); });
 }
+// ---------- equation from a photo --> crop it, read it, put it in the panel with the steps already open ----------
+const PHOTO_PROMPT = `You read math from a photo for a math app. Write each problem in the photo as LaTeX, one problem per line. No explanations, no $ signs, no numbering, no solutions.
+Write them so the app can work them out:
+- derivatives as \\frac{d}{dx}\\left(...\\right)
+- integrals as \\int ... dx, or \\int_{a}^{b} ... dx when there are bounds
+- limits as \\lim_{x\\to a} ...
+- equations as they are, like 2x+3=11
+- a system of equations on ONE line, separated by commas, starting with \\operatorname{solve}
+- if the task says simplify, factor or expand, start the line with \\operatorname{simplify}, \\operatorname{factor} or \\operatorname{expand}
+Copy handwriting exactly, even if it looks wrong. If there is no math in the photo, reply NONE.`;
+function photoMenu(anchor) {
+  menu(anchor, [
+    { label: "Take a photo", icon: "image", action: () => photoMath("environment") },
+    { label: "Choose from Photos", icon: "image", action: () => photoMath(null) }
+  ], { align: "right" });
+}
+function loadImg(file) {
+  return new Promise((res, rej) => { const url = URL.createObjectURL(file), im = new Image(); im.onload = () => res(im); im.onerror = () => { URL.revokeObjectURL(url); rej(new Error("bad image")); }; im.src = url; });
+}
+// drag a box around the equation (or use the whole photo), rotate if it came in sideways
+function cropDialog(img) {
+  return modal((box, done) => {
+    let rot = 0, sel = null, start = null;
+    const cv = document.createElement("canvas"), boxEl = el("div", { class: "crop-box", hidden: true });
+    const paint = () => {
+      const w = rot % 2 ? img.naturalHeight : img.naturalWidth, h = rot % 2 ? img.naturalWidth : img.naturalHeight, k = Math.min(1, 2000 / Math.max(w, h));
+      cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+      const x = cv.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, cv.width, cv.height);
+      x.save(); x.translate(cv.width / 2, cv.height / 2); x.rotate(rot * Math.PI / 2); x.scale(k, k); x.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2); x.restore();
+      sel = null; boxEl.hidden = true; useBtn.textContent = "Use whole photo";
+    };
+    const stage = el("div", { class: "crop-stage" }, cv, boxEl);
+    const local = e => { const r = cv.getBoundingClientRect(); return { x: G.clamp(e.clientX - r.left, 0, r.width), y: G.clamp(e.clientY - r.top, 0, r.height) }; };
+    stage.addEventListener("pointerdown", e => { e.preventDefault(); stage.setPointerCapture(e.pointerId); start = local(e); });
+    stage.addEventListener("pointermove", e => {
+      if (!start) return; const p = local(e);
+      sel = { x: Math.min(start.x, p.x), y: Math.min(start.y, p.y), w: Math.abs(p.x - start.x), h: Math.abs(p.y - start.y) };
+      Object.assign(boxEl.style, { left: sel.x + "px", top: sel.y + "px", width: sel.w + "px", height: sel.h + "px" }); boxEl.hidden = false;
+    });
+    stage.addEventListener("pointerup", () => { start = null; if (sel && (sel.w < 14 || sel.h < 14)) { sel = null; boxEl.hidden = true; } useBtn.textContent = sel ? "Read the selection" : "Use whole photo"; });
+    const finish = () => {
+      const r = cv.getBoundingClientRect(), k = cv.width / r.width;
+      const s0 = sel ? { x: sel.x * k, y: sel.y * k, w: sel.w * k, h: sel.h * k } : { x: 0, y: 0, w: cv.width, h: cv.height };
+      const f = Math.min(1, 1600 / Math.max(s0.w, s0.h)), out = document.createElement("canvas");
+      out.width = Math.max(1, Math.round(s0.w * f)); out.height = Math.max(1, Math.round(s0.h * f));
+      out.getContext("2d").drawImage(cv, s0.x, s0.y, s0.w, s0.h, 0, 0, out.width, out.height);
+      done(out.toDataURL("image/jpeg", 0.88));
+    };
+    const useBtn = el("button", { class: "btn primary", text: "Use whole photo", onclick: finish });
+    box.classList.add("wide");
+    box.append(el("h2", { text: "Equation from a photo" }), el("p", { class: "help-text", text: "Drag a box around the equation you want, or use the whole photo." }),
+      el("div", { class: "crop" }, stage, el("div", { class: "crop-tools" }, el("button", { class: "btn small", html: icon("rotate") + "<span>Rotate</span>", onclick: () => { rot = (rot + 1) % 4; paint(); } }))),
+      el("div", { class: "actions" }, el("button", { class: "btn", text: "Cancel", onclick: () => done(null) }), useBtn));
+    paint();
+  });
+}
+function showPhotoStrip(src, msg) {
+  const p = $("#mpPhoto"); p.innerHTML = ""; p.hidden = false;
+  const x = iconBtn("close", "Hide photo", { class: "ib sm dim" }); x.addEventListener("click", () => { p.hidden = true; p.innerHTML = ""; });
+  p.append(el("img", { src, alt: "Your photo" }), el("p", { text: msg }), x);
+}
+async function photoMath(capture) {
+  const file = await pickFile("image/*", false, capture);
+  if (!file || !mathEd) return;
+  let img; try { img = await loadImg(file); } catch (_) { toast("Couldn't open that picture."); return; }
+  const shot = await cropDialog(img); URL.revokeObjectURL(img.src);
+  if (!shot || !mathEd) return;
+  showPhotoStrip(shot, "Reading the equation…");
+  if (!aiReady()) {
+    const go = await choiceDialog({ title: "Read the equation", body: "Reading math from a photo uses the optional AI service with your own free key (the same one as the tutor). Without a key, the photo stays at the top of the panel so you can type it in.",
+      options: [{ value: "setup", label: "Set up the free key", desc: "Takes a minute, the steps are shown", icon: "math" }, { value: "type", label: "I'll type it myself", desc: "Keep the photo next to the lines", icon: "keyboard" }] });
+    if (go !== "setup" || !(await openAiSetup())) { if (mathEd) { showPhotoStrip(shot, "Type what's in the photo into the lines below."); focusRow(mathEd.it.lines.length - 1); } return; }
+  }
+  try {
+    const lines = parsePhotoLatex(await callVision(PHOTO_PROMPT, shot));
+    if (!mathEd) return;
+    if (!lines.length) { showPhotoStrip(shot, "Couldn't find math in this photo. Try a closer crop, or type it in."); return; }
+    insertPhotoLines(lines);
+    showPhotoStrip(shot, `Read ${lines.length} line${lines.length === 1 ? "" : "s"}. Check ${lines.length === 1 ? "it matches" : "they match"} the photo, tap a line to fix it.`);
+  } catch (e) { if (mathEd) showPhotoStrip(shot, "Couldn't read it: " + (e.message || e)); }
+}
+// cleans up what the AI sends back --> one LaTeX line per problem, in forms MathQuill understands
+function parsePhotoLatex(raw) {
+  const t = String(raw || "").replace(/```[a-zA-Z]*/g, "").trim();
+  if (/^none\.?$/i.test(t)) return [];
+  return t.split(/\n+/).map(l => l.trim()
+    .replace(/^\$+|\$+$/g, "").replace(/^\\\[|\\\]$/g, "").replace(/^\\\(|\\\)$/g, "").replace(/^(\d+[.)]|[-•*])\s+/, "")
+    .replace(/\\[dt]frac/g, "\\frac").replace(/\\displaystyle|\\limits|\\left\.|\\right\./g, "").replace(/\\mathrm\{d\}\s*([a-zA-Z])/g, "d$1")
+    .replace(/\\[,;:!]/g, " ").replace(/\\times/g, "\\cdot").replace(/\\text\{\s*d\s*\}/g, "d").replace(/\\(begin|end)\{[a-z*]+\}/g, "").replace(/&/g, "").replace(/\\\\/g, ",").trim())
+    .filter(l => l && !/^none\.?$/i.test(l)).slice(0, 12);
+}
+function insertPhotoLines(lines) {
+  const it = mathEd.it;
+  let at = mathEd.focus;
+  if (at >= it.lines.length || (it.lines[at] || "").trim()) at = it.lines.length;
+  let removed = 0;
+  if (at < it.lines.length && !it.lines[at].trim()) { it.lines.splice(at, 1); it.tex.splice(at, 1); removed = 1; }
+  const rows = [];
+  if (at > 0 && (it.lines[at - 1] || "").trim()) rows.push(null); // a blank line keeps it apart from the work above
+  lines.forEach((L, k) => { if (k) rows.push(null); rows.push(L); }); // and each problem gets solved on its own
+  rows.forEach((L, k) => { it.lines.splice(at + k, 0, L == null ? "" : latexToText(L)); it.tex.splice(at + k, 0, L == null ? "" : L); });
+  const net = rows.length - removed;
+  if (net && it.rowFmt) it.rowFmt = shiftKeys(it.rowFmt, at, net);
+  if (net && it.cSteps) it.cSteps = shiftKeys(it.cSteps, at, net);
+  if ((it.lines[it.lines.length - 1] || "").trim()) { it.lines.push(""); it.tex.push(""); }
+  rows.forEach((L, k) => { if (L != null) mathEd.open.add(at + k); });
+  mathChanged(true); buildMathPanel();
+  const first = $("#mpRows").querySelector(`.mp-row[data-i="${at + (rows[0] == null ? 1 : 0)}"]`); if (first) first.scrollIntoView({ block: "start", behavior: "smooth" });
+  revealMathBlock();
+}
 function closeMath() {
   if (!mathEd) return;
   const { it, isNew, before } = mathEd; mathEd = null; clearTimeout(mathTimer);
   $("#mathPanel").hidden = true; showKb(false, true); layoutMathPanel();
   if (document.activeElement && $("#mathPanel").contains(document.activeElement)) document.activeElement.blur();
-  $("#mpRows").innerHTML = "";
+  $("#mpRows").innerHTML = ""; $("#mpPhoto").hidden = true; $("#mpPhoto").innerHTML = "";
   while (it.lines.length && !it.lines[it.lines.length - 1].trim()) it.lines.pop();
   it.tex = (it.tex || []).slice(0, it.lines.length);
   const empty = !it.lines.some(l => l.trim());
@@ -2451,7 +2611,7 @@ function closeMath() {
     else { it.z = ++S.maxZ; S.list.sort((p, q) => p.z - q.z); pushOp({ added: [it] }); }
   } else if (empty) {
     restore(it, before); removeItem(it); pushOp({ removed: [it] });
-  } else if (JSON.stringify([before.lines, before.check, before.fmt, before.rowFmt]) !== JSON.stringify([it.lines, it.check, it.fmt, it.rowFmt])) {
+  } else if (JSON.stringify([before.lines, before.check, before.fmt, before.rowFmt, before.cSteps]) !== JSON.stringify([it.lines, it.check, it.fmt, it.rowFmt, it.cSteps])) {
     pushOp({ xf: [{ it, a: before, b: snap(it) }] });
   }
   invalidateShape(it); recomputeMath(true); markDirty(); invalidate();
@@ -2711,13 +2871,13 @@ async function askTutor() {
 // Picture + question --> AI service (used to read handwriting for search)
 async function callVision(prompt, dataUrl) {
   const c = aiConf();
-  if (!navigator.onLine) throw new Error("Reading handwriting needs internet.");
+  if (!navigator.onLine) throw new Error("This needs internet.");
   const b64 = dataUrl.split(",")[1];
   let r, j;
   if (c.provider === "gemini") {
     r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(c.model)}:generateContent`, {
       method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": c.key },
-      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }, { inline_data: { mime_type: "image/png", data: b64 } }] }] })
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }, { inline_data: { mime_type: (/^data:([^;]+);/.exec(dataUrl) || [0, "image/png"])[1], data: b64 } }] }] })
     });
     j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(r.status === 429 ? "The free limit for now is used up. Try again later; finished areas are kept." : (j.error && j.error.message) || `The service answered ${r.status}`);
@@ -3341,6 +3501,7 @@ function bindOnce() {
   $("#mpFmt").addEventListener("click", e => { e.stopPropagation(); if (mathEd) blockFormatMenu(e.currentTarget); });
   $("#mpCheck").addEventListener("click", e => { if (!mathEd) return; const it = mathEd.it; it.check = it.check === false; e.currentTarget.setAttribute("aria-pressed", String(it.check !== false)); mathChanged(true); });
   $("#mpMore").addEventListener("click", e => { e.stopPropagation(); if (mathEd) mathMoreMenu(e.currentTarget); });
+  $("#mpCam").addEventListener("click", e => { e.stopPropagation(); if (mathEd) photoMenu(e.currentTarget); });
   $("#mpKb").addEventListener("click", () => { showKb($("#mathKb").hidden); layoutMathPanel(); if (mathEd) focusRow(mathEd.focus); });
   $("#mtSend").addEventListener("click", askTutor);
   $("#mtQ").addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Enter") { e.preventDefault(); askTutor(); } });

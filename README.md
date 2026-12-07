@@ -30,6 +30,12 @@ and Sideloadly installs it from your Windows PC.
 - **Integrals:** `∫ x² sin(x) dx` → F(x) + C, `∫ from 0 to π` → exact answers like π/4 or e − 1. Antiderivatives are
   checked by differentiating them back. **Use** puts the result on a new line as `F(x) = …`, so `F(3) − F(1)` just works.
   `F(x) = ∫ 2x dx` defines F straight away.
+- **Equation from a photo:** camera button in the math panel (or Insert → Equation from a photo) → take a photo or pick one
+  from Photos, drag a box around the equation, and it's typed into the panel with the steps already open. Several problems
+  in one photo each get their own line. Reading the photo uses the optional AI key (same free key as the tutor); without a
+  key the photo stays at the top of the panel so you can type it in.
+- **Steps on the canvas:** tap **On canvas** next to an answer (or ••• → Show all steps on the canvas) and the worked steps
+  are written under the block on the page, so they end up in your notes and exports. Tap again to hide them.
 - **Answer formats:** tap any answer (or Answer: … at the top for the whole block) → Auto, Exact (fractions, √, π, ln),
   Decimal, Rounded to n places, Significant figures, Scientific, Engineering (powers of 10³), Fraction, Mixed number.
 - **Results** beside each line: arithmetic, variables (`a = 5`), functions (`f(x) = x² − 4`, then `f(5)`),
