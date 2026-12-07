@@ -19,12 +19,23 @@ and Sideloadly installs it from your Windows PC.
 - Export: what's on screen, the whole drawing, one page or all pages · PNG, JPG or PDF · three quality levels
 - Share through the iPad share sheet, or as a `.driftpad` file another Driftpad user can open and edit
 
-## Math (inspired by Derive)
-- **Math blocks** (√x tool, or press M): write with Apple Pencil (iPad turns it into text) or use the math keyboard.
-  Results appear beside each line: arithmetic, fractions, variables (`a = 5`), functions (`f(x) = x² − 4`, then `f(5)`),
+## Math (like Desmos, with Symbolab style steps)
+- **Math panel** (√x tool, or press M): a Desmos style list on the left, one line per row. Typed math works like Desmos
+  (`/` makes a fraction, `^` a power, `sqrt`, `int`, `lim`, `pi` turn into symbols). Enter adds a line, ↑/↓ move between lines.
+  ••• → Use plain text input if you prefer typing (or Scribble with the Pencil) in plain text.
+- **Live graph:** lines you can graph get a coloured dot and show up in the graph at the bottom of the panel (drag, pinch, zoom).
+  Unknown letters offer **add slider** buttons, and a line like `a = 2` gets a slider. Put on canvas places it as a graph.
+- **Steps:** integrals, derivatives, limits, equations, systems, factor/expand show a **Steps** button: every step with the rule
+  it uses (power rule, chain rule, u-substitution, integration by parts, partial fractions, L'Hôpital, quadratic formula …).
+- **Integrals:** `∫ x² sin(x) dx` → F(x) + C, `∫ from 0 to π` → exact answers like π/4 or e − 1. Antiderivatives are
+  checked by differentiating them back. **Use** puts the result on a new line as `F(x) = …`, so `F(3) − F(1)` just works.
+  `F(x) = ∫ 2x dx` defines F straight away.
+- **Answer formats:** tap any answer (or Answer: … at the top for the whole block) → Auto, Exact (fractions, √, π, ln),
+  Decimal, Rounded to n places, Significant figures, Scientific, Engineering (powers of 10³), Fraction, Mixed number.
+- **Results** beside each line: arithmetic, variables (`a = 5`), functions (`f(x) = x² − 4`, then `f(5)`),
   units (`60 mi/h to m/s`), matrices (`det([1,2;3,4])`), complex numbers.
-- **Solving:** `2x + 3 = 11` → x = 4; `x² − 4 = 0` → x = −2, 2; two equations in x and y → the system's solution; `solve …`.
-- **Calculus:** `d/dx x³ sin x`, `integral(x², x, 0, 3)`, `limit(sin(x)/x, x, 0)`, `series(1/2^n, n, 0, 30)`.
+- **Solving:** `2x + 3 = 11` → x = 4; `x² + x − 1 = 0` → x = (−1 ± √5)/2; two equations in x and y → the system's solution; `solve …`.
+- **Calculus:** `d/dx x³ sin x`, `lim x→0 sin(x)/x`, `series(1/2^n, n, 0, 30)`, `factor x² − 5x + 6`, `expand (x + 1)³`.
 - **Step checking:** each line is checked against the one above (✓ or ✗ "doesn't follow"). A blank line starts a new problem.
 - **Graphs:** select a block → Graph, or New graph. y = f(x), x = f(y), any equation in x and y, inequalities (shaded),
   r = f(θ), parametric (x(t), y(t)), points with curve fits (linear, quadratic, exponential, power, log) and vectors <3,4>.
@@ -39,7 +50,7 @@ and Sideloadly installs it from your Windows PC.
 - **Focus timer:** ••• → Focus timer (25/50 focus, 5/15 break), chime at the end, keeps running across notebooks.
 - **Bookmarks & going back:** the bookmark button saves the current view (position + zoom). A **Back** button appears bottom right after big jumps or zooms, so you can always return to where you were.
 - **Undo history:** ••• → Undo history lists every change; tap one to jump back or forward to it.
-- **Search:** the magnifier searches typed text, sticky notes, math, circuit labels and PDF text. **Read handwriting** (uses your AI tutor key) makes handwriting searchable too, here and from the library search.
+- **Search:** the magnifier searches typed text, sticky notes, math, circuit labels and PDF text. Turn on **Handwriting → Free** in the search panel and your pen writing gets read automatically a few seconds after you stop writing (Google's free handwriting recognition: only the strokes are sent, needs internet). Pick the language there too. **AI key** reads it with your tutor key instead.
 - **Tags & favourites:** long-press a file → Tags… or Add to favourites; filter with the chips at the top of the library.
 
 ## Engineering
@@ -95,5 +106,7 @@ P pen · H highlighter · E eraser · R shapes · S select · T text · L laser 
 - `js/db.js` – on-device storage
 - `sw.js`, `manifest.webmanifest`, `icons/` – install and offline support
 - `js/share.js` – .driftpad files (export/import)
-- `vendor/` – pdf.js 3.11.174 and pdf-lib 1.17.1 (Apache-2.0 / MIT)
+- `js/cas.js` – step by step algebra and calculus (derivatives, integrals, limits, equations) + answer formats
+- `js/mathx.js` – math blocks, graphs; `js/mqtex.js` – typed math (MathQuill LaTeX) to plain text and back
+- `vendor/` – pdf.js 3.11.174 and pdf-lib 1.17.1 (Apache-2.0 / MIT), math.js 15.2.0 (Apache-2.0), MathQuill 0.10.1 (MPL-2.0, with the Symbola font) and jQuery 3.7.1 (MIT)
 - `package.json`, `capacitor.config.json`, `scripts/`, `resources/`, `.github/workflows/ios.yml` – native iPad app build (Capacitor 8)

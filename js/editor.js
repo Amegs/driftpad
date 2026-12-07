@@ -3,6 +3,7 @@ import * as db from "./db.js";
 import * as G from "./geom.js";
 import * as pdfm from "./pdfm.js";
 import * as MX from "./mathx.js";
+import { latexToText, textToLatex } from "./mqtex.js";
 import * as STUDY from "./study.js";
 import * as CIR from "./circuit.js";
 import { $, el, icon, iconBtn, toast, confirmDialog, promptDialog, menu, closeMenu, pickFile, shareFiles, safeName, segmented, modal } from "./ui.js";
@@ -29,7 +30,7 @@ const DEFAULT_PREFS = {
   tool: "pen", pen: "fountain", color: { pen: INK[0], hl: HLC[0], shape: INK[1], text: INK[0], tape: TAPE_COLORS[0], sticky: NOTE_COLORS[0], math: INK[0], circuit: INK[0] },
   size: { pen: 1, hl: 1, shape: 1, text: 1, eraser: 1 }, eraseMode: "partial", shape: "rect", shapeFill: false,
   hlStraight: false, snap: true, finger: "auto", rotate: { canvas: true, doc: false }, paper: "dots", tone: "auto",
-  tpl: "ruled", custom: [], optsHidden: false, mathKb: true, part: "resistor", partLabels: true,
+  tpl: "ruled", custom: [], optsHidden: false, mathKb: true, part: "resistor", partLabels: true, hw: "off", hwLang: "en",
   presets: [{ tool: "pen", pen: "fountain", col: INK[0], size: 1 }, { tool: "pen", pen: "ball", col: INK[1], size: 1 }, { tool: "pen", pen: "fountain", col: INK[2], size: 2 }, { tool: "hl", pen: "hl", col: HLC[0], size: 1 }]
 };
 function loadPrefs() {
@@ -649,7 +650,7 @@ function selScreenBox() {
 }
 
 // ---------- history ----------
-const SNAP_KEYS = ["ox", "oy", "u", "rot", "col", "fill", "text", "size", "sw", "pg", "_pgx", "_pgy", "z", "ly", "lines", "check", "rows", "params", "view", "view3", "open", "w", "h"];
+const SNAP_KEYS = ["ox", "oy", "u", "rot", "col", "fill", "text", "size", "sw", "pg", "_pgx", "_pgy", "z", "ly", "lines", "tex", "fmt", "rowFmt", "check", "rows", "params", "view", "view3", "open", "w", "h"];
 function cleanData(v) {
   if (Array.isArray(v)) return v.map(cleanData);
   if (v && typeof v === "object" && !ArrayBuffer.isView(v)) { const o = {}; for (const k in v) if (k[0] !== "_") o[k] = cleanData(v[k]); return o; }
@@ -681,20 +682,20 @@ function addItems(items, extra = {}) { for (const it of items) { if (!it.ly || !
 
 // ---------- saving ----------
 let saveTimer = 0, savingNow = null;
-function mathSignature() { let s = ""; for (const it of S.list) if (it.t === "mx") s += it.id + ":" + it.lines.join("\u0001") + ":" + Math.round(it.oy) + ":" + Math.round(it.ox) + ":" + (it.check === false ? 0 : 1) + ";"; return s; }
+function mathSignature() { let s = ""; for (const it of S.list) if (it.t === "mx") s += it.id + ":" + it.lines.join("\u0001") + ":" + Math.round(it.oy) + ":" + Math.round(it.ox) + ":" + (it.check === false ? 0 : 1) + ":" + JSON.stringify([it.fmt || 0, it.rowFmt || 0]) + ";"; return s; }
 function recomputeMath(force) {
   if (!MX.ready()) return;
   const sig = mathSignature();
   if (!force && sig === S.mathSig) return;
   S.mathSig = sig;
-  const blocks = S.list.filter(it => it.t === "mx").sort((a, b) => (a.oy - b.oy) || (a.ox - b.ox)).map(it => ({ id: it.id, lines: it.lines, check: it.check !== false }));
+  const blocks = S.list.filter(it => it.t === "mx").sort((a, b) => (a.oy - b.oy) || (a.ox - b.ox)).map(it => ({ id: it.id, lines: it.lines, check: it.check !== false, fmt: it.fmt, rowFmt: it.rowFmt }));
   const { res, scope } = MX.evalAll(blocks);
   applyPractice(res);
   S.mathRes = res; S.mathScope = scope; S.mathVer++;
   for (const it of S.list) if (it.t === "mx") invalidateShape(it);
   invalidate();
 }
-function markDirty() { recomputeMath(); S.dirty = true; setSaveStatus("Editing…"); clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 1200); }
+function markDirty() { recomputeMath(); scheduleHw(); S.dirty = true; setSaveStatus("Editing…"); clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 1200); }
 function serItem(it) {
   const o = {};
   for (const k in it) if (k[0] !== "_") o[k] = k === "pts" ? it[k] : cleanData(it[k]);
@@ -2139,105 +2140,346 @@ function pickColorAt(sx, sy) {
 }
 
 // ---------- math blocks ----------
-let mathEd = null;
+// ---------- math panel --> Desmos style list: one typed line per row, live answers, sliders, a live graph, steps ----------
+let mathEd = null, MQ = null, mathTimer = 0;
 function hitMath(w) { let hit = null; for (const it of S.list) if (it.t === "mx" && editable(it) && G.hitItem(it, w.x, w.y, 8 / S.cam.z, measure, pathFor)) hit = it; return hit; }
+const mqReady = () => { if (!MQ && window.MathQuill && window.jQuery) { try { MQ = window.MathQuill.getInterface(2); } catch (_) {} } return MQ; };
+const usePlain = () => !!prefs.mathPlain || !mqReady();
+const MQ_OPTS = handlers => ({ autoCommands: "pi theta sqrt sum int nthroot infty", autoOperatorNames: "sin cos tan sec csc cot arcsin arccos arctan sinh cosh tanh ln log exp lim solve simplify expand factor abs", autoSubscriptNumerals: true, charsThatBreakOutOfSupSub: "+-=<>", supSubsRequireOperand: true, restrictMismatchedBrackets: true, handlers });
+const fmtLabel = f => { const m = (MX.FORMATS.find(x => x[0] === ((f && f.mode) || "auto")) || [0, "Auto"])[1]; return ["fixed", "sig", "sci", "eng"].includes(f && f.mode) ? `${m} · ${f.digits || 4}` : m; };
 function openMath(it, w) {
   if (!MX.ready()) { toast("The math engine is still loading. Try again in a moment."); return; }
-  commitText(); if (mathEd) closeMath();
+  commitText(); if (mathEd) closeMath(); if (graphEd) closeGraphPanel();
   let isNew = false;
   if (!it) {
     const size = 24, u = 1 / S.cam.z;
     it = { id: uid(), t: "mx", lines: [""], size, col: prefs.color.math || INK[0], check: true, ox: w.x, oy: w.y - size * 0.75 * u, u, rot: -S.cam.r, ly: S.activeLayer };
     assignPage(it); insertItem(it); isNew = true;
   }
-  mathEd = { it, isNew, before: isNew ? null : snap(it) };
+  mathEd = { it, isNew, before: isNew ? null : snap(it), fields: [], focus: 0, open: new Set(), g: null };
+  it.tex = Array.isArray(it.tex) ? it.tex : [];
+  if (it.lines[it.lines.length - 1].trim()) { it.lines.push(""); it.tex[it.lines.length - 1] = ""; } // a fresh row ready at the bottom, like Desmos
   S.sel.clear();
-  const card = $("#mathCard"), inp = $("#mcInput");
-  inp.value = it.lines.join("\n");
-  $("#mcCheck").setAttribute("aria-pressed", String(it.check !== false));
-  $("#mcPractice").textContent = it.practice ? (it.practice.shown ? "Hide answer" : "Show answer") : "Practice";
-  $("#mcTutor").hidden = true; $("#mcAsk").setAttribute("aria-pressed", "false"); $("#mtOut").innerHTML = ""; $("#mtQ").value = "";
-  card.hidden = false;
-  kbTarget = inp;
-  if (prefs.mathKb) showKb(true); else showKb(false);
-  renderMathCard(); positionMathCard();
-  inp.focus({ preventScroll: true });
-  try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (_) {}
+  $("#mathPanel").hidden = false;
+  $("#mcTutor").hidden = true; $("#mtOut").innerHTML = ""; $("#mtQ").value = "";
+  buildMathPanel();
+  showKb(!!prefs.mathKb, true);
+  layoutMathPanel(); revealMathBlock();
+  focusRow(isNew ? 0 : it.lines.length - 1);
   invalidate();
 }
-function mathInput() {
+// slides the canvas so the block isn't hidden behind the panel
+function revealMathBlock() {
   if (!mathEd) return;
-  const it = mathEd.it, inp = $("#mcInput");
-  it.lines = inp.value.split("\n");
-  invalidateShape(it); recomputeMath(true); renderMathCard(); positionMathCard(); invalidate();
+  const p = $("#mathPanel").getBoundingClientRect(), b = wbox(mathEd.it), tl = w2s(b.x0, b.y0);
+  const want = p.right + 36; let dx = 0, dy = 0;
+  if (tl.x < want) dx = want - tl.x;
+  if (tl.y < p.top + 10) dy = p.top + 40 - tl.y; else if (tl.y > H - 160) dy = H - 220 - tl.y;
+  if (!dx && !dy) return;
+  const a = s2w(0, 0), c2 = s2w(dx, dy);
+  animateCam(Object.assign({}, S.cam, { cx: S.cam.cx - (c2.x - a.x), cy: S.cam.cy - (c2.y - a.y) }), 260);
 }
-function renderMathCard() {
+function layoutMathPanel() {
+  const kb = $("#mathKb");
+  if (!mathEd) { kb.style.left = kb.style.width = kb.style.transform = ""; return; }
+  const p = $("#mathPanel"), top = $("#hudTop").getBoundingClientRect().bottom + 8;
+  p.style.top = top + "px";
+  // wide screen --> keyboard sits next to the panel so the list can use the full height
+  const pr = p.getBoundingClientRect().right, room = W - pr - 20;
+  if (room >= 560) { kb.style.left = (pr + 10 + Math.max(0, (room - 720) / 2)) + "px"; kb.style.width = Math.min(720, room) + "px"; kb.style.transform = "none"; p.style.bottom = "10px"; }
+  else { kb.style.left = kb.style.width = kb.style.transform = ""; const kbH = kb.hidden ? 0 : kb.offsetHeight + 16; p.style.bottom = (10 + kbH) + "px"; }
+}
+const positionMathCard = layoutMathPanel;
+function buildMathPanel() {
+  const it = mathEd.it, list = $("#mpRows");
+  list.innerHTML = ""; mathEd.fields = [];
+  $("#mpFmt").textContent = "Answer: " + fmtLabel(it.fmt);
+  $("#mpCheck").setAttribute("aria-pressed", String(it.check !== false));
+  it.lines.forEach((_, i) => list.append(makeMathRow(i)));
+  list.append(el("button", { class: "mp-addrow", text: "+ New line", onclick: () => insertMathRow(it.lines.length, "") }));
+  refreshMathPanel();
+}
+function makeMathRow(i) {
+  const it = mathEd.it;
+  const gut = el("div", { class: "mp-gut" }), field = el("span", { class: "mp-field" + (usePlain() ? " plain" : "") });
+  const out = el("div", { class: "mp-out" }), extra = el("div", { class: "mp-extra" });
+  const del = iconBtn("close", "Delete line", { class: "ib sm dim mp-del" });
+  del.addEventListener("click", () => deleteMathRow(i));
+  const row = el("div", { class: "mp-row", "data-i": String(i) }, gut, el("div", { class: "mp-main" }, field, out, extra), del);
+  if (usePlain()) {
+    const inp = el("input", { class: "mp-plain", value: it.lines[i], spellcheck: "false", autocapitalize: "off", autocomplete: "off", autocorrect: "off", "aria-label": `Line ${i + 1}`, placeholder: i === 0 ? "Type math, e.g. ∫ x² dx or 2x + 3 = 11" : "" });
+    if (prefs.mathKb) inp.setAttribute("inputmode", "none");
+    inp.addEventListener("input", () => { it.lines[i] = inp.value; it.tex[i] = null; mathChanged(); });
+    inp.addEventListener("focus", () => { mathEd.focus = i; kbTarget = inp; markFocus(); });
+    inp.addEventListener("keydown", e => {
+      e.stopPropagation();
+      if (e.key === "Enter") { e.preventDefault(); insertMathRow(i + 1, ""); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); focusRow(i - 1); }
+      else if (e.key === "ArrowDown") { e.preventDefault(); focusRow(i + 1); }
+      else if (e.key === "Backspace" && !inp.value && it.lines.length > 1) { e.preventDefault(); deleteMathRow(i, true); }
+      else if (e.key === "Escape") { e.preventDefault(); closeMath(); }
+    });
+    field.append(inp);
+    mathEd.fields[i] = { el: inp, plain: true, focus: () => inp.focus({ preventScroll: true }), set: t => { inp.value = t; } };
+  } else {
+    let mf = null;
+    mf = MQ.MathField(field, MQ_OPTS({
+      edit: () => { if (!mf || !mathEd) return; const L = mf.latex(); if (L === it.tex[i]) return; it.tex[i] = L; it.lines[i] = latexToText(L); mathChanged(); },
+      enter: () => insertMathRow(i + 1, ""),
+      upOutOf: () => focusRow(i - 1), downOutOf: () => focusRow(i + 1),
+      deleteOutOf: dir => { if (dir === MQ.L && !mf.latex() && it.lines.length > 1) deleteMathRow(i, true); }
+    }));
+    const L = it.tex[i] != null && it.tex[i] !== "" ? it.tex[i] : it.lines[i].trim() ? textToLatex(it.lines[i], MX.CAS) : "";
+    mf.latex(L); it.tex[i] = mf.latex();
+    const ta = field.querySelector("textarea");
+    if (ta) {
+      if (prefs.mathKb) ta.setAttribute("inputmode", "none");
+      ta.setAttribute("aria-label", `Line ${i + 1}`);
+      ta.addEventListener("focus", () => { mathEd && (mathEd.focus = i); kbTarget = { mq: mf, i }; markFocus(); });
+      ta.addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Escape") { e.preventDefault(); closeMath(); } });
+    }
+    mathEd.fields[i] = { mq: mf, focus: () => mf.focus(), set: t => { mf.latex(textToLatex(t, MX.CAS)); } };
+  }
+  return row;
+}
+function markFocus() { if (!mathEd) return; $("#mpRows").querySelectorAll(".mp-row").forEach(r => r.classList.toggle("on", +r.dataset.i === mathEd.focus)); }
+function focusRow(i) {
   if (!mathEd) return;
-  const it = mathEd.it, inp = $("#mcInput"), box = $("#mcRes");
-  const lines = inp.value.split("\n"); inp.rows = Math.max(2, lines.length);
-  const res = S.mathRes.get(it.id) || [];
-  box.innerHTML = "";
-  lines.forEach((_, i) => {
-    const r = res[i] || { show: "", cls: "" };
-    const d = el("div", { class: "mcr " + r.cls, title: r.hint || r.err || r.show, text: r.cls === "err" ? "?" : r.show });
-    if (r.hint) d.addEventListener("click", () => { $("#mcTip").textContent = "Why ✗: " + r.hint; $("#mcTip").className = "mc-tip hint"; });
-    box.append(d);
+  const f = mathEd.fields[Math.max(0, Math.min(mathEd.it.lines.length - 1, i))];
+  if (f) f.focus();
+}
+function insertMathRow(at, text) {
+  const it = mathEd.it;
+  it.lines.splice(at, 0, text || ""); it.tex.splice(at, 0, null);
+  if (it.rowFmt) it.rowFmt = shiftKeys(it.rowFmt, at, 1);
+  mathChanged(true); buildMathPanel(); focusRow(at);
+}
+function deleteMathRow(i, focusPrev) {
+  const it = mathEd.it;
+  if (it.lines.length <= 1) { it.lines = [""]; it.tex = [""]; } else { it.lines.splice(i, 1); it.tex.splice(i, 1); if (it.rowFmt) it.rowFmt = shiftKeys(it.rowFmt, i, -1); }
+  mathEd.open = new Set([...mathEd.open].filter(k => k !== i).map(k => k > i ? k - 1 : k));
+  mathChanged(true); buildMathPanel(); focusRow(focusPrev ? i - 1 : i);
+}
+function shiftKeys(o, at, d) { const out = {}; for (const k in o) { const n = +k; if (d < 0 && n === at) continue; out[n >= at ? n + d : n] = o[k]; } return out; }
+function mathChanged(now) {
+  if (!mathEd) return;
+  invalidateShape(mathEd.it);
+  clearTimeout(mathTimer);
+  const run = () => { if (!mathEd) return; recomputeMath(true); refreshMathPanel(); invalidate(); };
+  if (now) run(); else mathTimer = setTimeout(run, 140);
+}
+// re-draws answers, sliders, steps and the graph without touching the inputs (so typing isn't interrupted)
+function refreshMathPanel() {
+  if (!mathEd) return;
+  const it = mathEd.it, res = S.mathRes.get(it.id) || [], rows = $("#mpRows").querySelectorAll(".mp-row");
+  const graph = graphableRows(it, true); let gi = 0;
+  rows.forEach(row => {
+    const i = +row.dataset.i, r = res[i] || { show: "", cls: "" }, line = it.lines[i] || "";
+    const gut = row.querySelector(".mp-gut"), out = row.querySelector(".mp-out"), extra = row.querySelector(".mp-extra");
+    const gIdx = graph.findIndex(g => g.i === i);
+    gut.innerHTML = ""; out.innerHTML = ""; extra.innerHTML = "";
+    if (gIdx >= 0) gut.append(el("span", { class: "mp-dot", style: { background: MX.GRAPH_COLORS[gIdx % MX.GRAPH_COLORS.length] } })); else gut.append(el("span", { class: "mp-num", text: String(i + 1) }));
+    if (r.show && r.show !== "graphable") {
+      const chip = el("button", { class: "mp-chip " + r.cls + (r.tex ? " tex" : ""), title: "Change how this answer is shown" });
+      if (r.tex && r.cls === "val") chip.append(texEl(r.tex, "mp-chiptex")); else chip.textContent = r.cls === "err" ? "?" : r.show;
+      chip.addEventListener("click", e => { e.stopPropagation(); rowFormatMenu(chip, i); });
+      out.append(chip);
+      if (it.rowFmt && it.rowFmt[i]) out.append(el("span", { class: "mp-fmt", text: fmtLabel(it.rowFmt[i]) }));
+    }
+    if (r.steps && r.steps.length) {
+      const open = mathEd.open.has(i);
+      out.append(el("button", { class: "mp-act" + (open ? " on" : ""), text: open ? "Hide steps" : "Steps", onclick: () => { open ? mathEd.open.delete(i) : mathEd.open.add(i); refreshMathPanel(); } }));
+    }
+    if (r.sym) out.append(el("button", { class: "mp-act", text: "Use", title: "Put this result on a new line so you can keep working with it", onclick: () => useResult(i, r) }));
+    if (r.hint) extra.append(el("p", { class: "mp-hint", text: "Why ✗: " + r.hint }));
+    if (r.cls === "err" && r.err) extra.append(el("p", { class: "mp-hint warn", text: "Couldn't read this: " + r.err }));
+    // sliders --> a line like "a = 2" gets one, a graph with unknown letters offers to add them
+    const a = MX.analyze(line);
+    if (a.kind === "assign" && /^[a-zA-Z](_\w+)?$/.test(a.name) && !["x", "y", "e"].includes(a.name) && /^-?\d*\.?\d+$/.test(a.rhs.trim())) extra.append(sliderFor(i, a));
+    if (gIdx >= 0) {
+      const missing = (graph[gIdx].c.params || []).filter(p => !S.mathScope.has(p));
+      if (missing.length) { const box = el("div", { class: "mp-addsl" }, el("span", { text: "add slider:" })); for (const p of missing) box.append(el("button", { class: "mp-act", text: p, onclick: () => insertMathRow(0, `${p} = 1`) })); extra.append(box); }
+    }
+    if (mathEd.open.has(i) && r.steps) extra.append(renderSteps(r.steps));
   });
-  const err = res.find(r => r.cls === "err"), bad = res.find(r => r.cls === "bad" && r.hint);
-  const tip = $("#mcTip");
-  tip.textContent = bad ? "Why ✗: " + bad.hint : err ? "Couldn't read: " + err.err : "Write with Apple Pencil or type. One step per line; a blank line starts a new problem.";
-  tip.classList.toggle("bad", !!err && !bad); tip.classList.toggle("hint", !!bad);
+  drawMathGraph(graph);
+  markFocus();
 }
-function positionMathCard() {
-  if (!mathEd) return;
-  const card = $("#mathCard"), it = mathEd.it, b = wbox(it);
-  const tl = w2s(b.x0, b.y1), cw = card.offsetWidth, ch = card.offsetHeight;
-  const kbH = $("#mathKb").hidden ? 0 : $("#mathKb").offsetHeight + 12;
-  let x = tl.x - 12, y = tl.y + 14;
-  if (y + ch > H - kbH - 12) { const top = w2s(b.x0, b.y0); y = top.y - ch - 14; }
-  if (y < 130) { const right = w2s(b.x1, b.y0); x = right.x + 24; y = right.y; }
-  card.style.left = G.clamp(x, 10, W - cw - 10) + "px";
-  const opts = $("#eOpts"), minTop = (opts.hidden || !opts.childElementCount ? $("#hudTop").getBoundingClientRect().bottom : opts.getBoundingClientRect().bottom) + 10;
-  card.style.top = G.clamp(y, minTop, Math.max(minTop, H - kbH - ch - 10)) + "px";
+function sliderFor(i, a) {
+  const it = mathEd.it, v = parseFloat(a.rhs);
+  const span = Math.max(10, Math.ceil(Math.abs(v) * 1.5));
+  const rng = el("input", { type: "range", min: String(-span), max: String(span), step: Math.abs(v) < 1 && v !== 0 ? "0.01" : "0.1", value: String(v), "aria-label": a.name });
+  rng.addEventListener("input", () => {
+    const val = +(+rng.value).toFixed(rng.step === "0.01" ? 2 : 1);
+    it.lines[i] = `${a.name} = ${val}`; it.tex[i] = null;
+    const f = mathEd.fields[i]; if (f) { f.set(it.lines[i]); if (f.mq) it.tex[i] = f.mq.latex(); }
+    recomputeMath(true); invalidateShape(it); invalidate();
+    const res = S.mathRes.get(it.id) || []; drawMathGraph(graphableRows(it, true));
+    $("#mpRows").querySelectorAll(".mp-row").forEach(row => { const k = +row.dataset.i, chip = row.querySelector(".mp-chip"); if (chip && res[k]) chip.textContent = res[k].show; });
+  });
+  rng.addEventListener("change", () => refreshMathPanel());
+  return el("div", { class: "mp-slider" }, el("span", { text: String(-span) }), rng, el("span", { text: String(span) }));
+}
+// Symbolab style steps --> each step: what to do, the rule used, and the maths
+function renderSteps(steps) {
+  const box = el("div", { class: "mp-steps" });
+  const add = (list, into, depth) => {
+    for (const s of list) {
+      const st = el("div", { class: "st-step" + (s.final ? " final" : "") });
+      st.append(el("div", { class: "st-title", text: s.title }));
+      if (s.text) st.append(el("p", { class: "st-text", text: s.text }));
+      if (s.rule) st.append(texEl(s.rule, "st-rule"));
+      if (s.note) st.append(texEl(s.note, "st-note"));
+      if (s.math) st.append(texEl(s.math, "st-math"));
+      if (s.sub && s.sub.length) {
+        const inner = el("div", { class: "st-sub", hidden: true });
+        const tog = el("button", { class: "st-more", text: `Show ${s.sub.length} more step${s.sub.length === 1 ? "" : "s"}`, onclick: () => { inner.hidden = !inner.hidden; tog.textContent = inner.hidden ? `Show ${s.sub.length} more step${s.sub.length === 1 ? "" : "s"}` : "Hide"; } });
+        add(s.sub, inner, depth + 1);
+        st.append(tog, inner);
+      }
+      into.append(st);
+    }
+  };
+  add(steps, box, 0);
+  return box;
+}
+function texEl(latex, cls) {
+  const span = el("div", { class: cls });
+  const q = mqReady();
+  latex = latex.split("\\,").join("\\ ");
+  if (q) { const inner = el("span"); span.append(inner); try { inner.textContent = latex; q.StaticMath(inner); } catch (_) { inner.textContent = latex; } }
+  else span.textContent = latex.replace(/\\left|\\right|\\,|\\quad/g, " ").replace(/\\frac\{([^}]*)\}\{([^}]*)\}/g, "($1)/($2)").replace(/[{}\\]/g, "");
+  return span;
+}
+function useResult(i, r) {
+  const it = mathEd.it; let text = r.sym;
+  const m = /^([A-Za-z])(\(.*?\))\s*=\s*(.*)$/.exec(text);
+  if (m) { // pick a name that isn't taken yet (F, G, H … for antiderivatives, D, g, h … for derivatives)
+    const pool = m[1] === "F" ? ["F", "G", "H", "P", "Q", "R"] : m[1] === "D" ? ["g", "h", "k", "p", "q", "D"] : [m[1]];
+    const used = new Set(it.lines.map(l => (/^\s*([A-Za-z])\s*\(/.exec(l) || [])[1]).filter(Boolean));
+    const name = pool.find(n => !used.has(n)) || pool[0];
+    text = `${name}${m[2]} = ${m[3]}`;
+  }
+  text = text.replace(/\blog\(/g, "ln(").replace(/\blog10\(/g, "log(");
+  insertMathRow(i + 1, text);
+  toast("Added on the next line. Now you can use it, e.g. F(2) − F(0).", 2200);
+}
+function formatItems(cur, apply, extraItems = []) {
+  const items = MX.FORMATS.map(([m, label]) => ({ label: (((cur && cur.mode) || "auto") === m ? "✓ " : "    ") + label, action: () => { if (["fixed", "sig", "sci", "eng"].includes(m)) digitsMenu(m, cur, apply); else apply({ mode: m }); } }));
+  return [...items, ...extraItems];
+}
+let fmtAnchor = null;
+function digitsMenu(mode, cur, apply) {
+  const label = mode === "fixed" ? "decimal places" : "significant figures";
+  setTimeout(() => menu(fmtAnchor, [2, 3, 4, 5, 6, 8, 10].map(d => ({ label: `${(cur && cur.mode === mode && (cur.digits || 4) === d) ? "✓ " : "    "}${d} ${label}`, action: () => apply({ mode, digits: d }) }))), 0);
+}
+function blockFormatMenu(anchor) {
+  const it = mathEd.it; fmtAnchor = anchor;
+  menu(anchor, [{ label: "Show answers as", disabled: true }, ...formatItems(it.fmt, f => { it.fmt = f.mode === "auto" ? undefined : f; if (!it.fmt) delete it.fmt; mathChanged(true); $("#mpFmt").textContent = "Answer: " + fmtLabel(it.fmt); markDirty(); })]);
+}
+function rowFormatMenu(anchor, i) {
+  const it = mathEd.it, cur = (it.rowFmt && it.rowFmt[i]) || it.fmt; fmtAnchor = anchor;
+  const set = f => { it.rowFmt = it.rowFmt || {}; it.rowFmt[i] = f; mathChanged(true); markDirty(); };
+  const extra = it.rowFmt && it.rowFmt[i] ? ["sep", { label: "Same as the rest of the block", action: () => { delete it.rowFmt[i]; if (!Object.keys(it.rowFmt).length) delete it.rowFmt; mathChanged(true); markDirty(); } }] : [];
+  menu(anchor, [{ label: "Show this answer as", disabled: true }, ...formatItems(cur, set, extra)]);
+}
+function mathMoreMenu(anchor) {
+  const it = mathEd.it;
+  menu(anchor, [
+    { label: it.practice ? (it.practice.shown ? "Hide the answer" : "Show the answer") : "Practice with new numbers", icon: "practice", action: () => { if (it.practice) { it.practice.shown = !it.practice.shown; S.mathSig = ""; mathChanged(true); markDirty(); } else practiceFrom(it); } },
+    { label: "Ask the tutor", icon: "math", action: () => { const t = $("#mcTutor"); t.hidden = false; kbTarget = $("#mtQ"); if (!aiReady()) askTutor(); else $("#mtQ").focus(); } },
+    { label: "Put the graph on the canvas", icon: "graph", action: () => graphFromMath(it) },
+    "sep",
+    { label: prefs.mathPlain ? "Use typed math (fractions, powers)" : "Use plain text input", icon: "keyboard", action: () => { prefs.mathPlain = !prefs.mathPlain; savePrefs(); buildMathPanel(); focusRow(mathEd.focus); } },
+    { label: "What can I type?", icon: "page", action: mathHelp }
+  ], { align: "right" });
+}
+function mathHelp() {
+  modal((box, done) => {
+    const rows = [["2x + 3 = 11", "solves it, with steps"], ["∫ x² sin(x) dx", "antiderivative F(x), with steps"], ["∫ from 0 to 1 (type int, then _ and ^)", "definite integral, exact if possible"], ["F(x) = ∫ 2x dx", "saves the antiderivative as F so F(3) − F(1) works"], ["d/dx x³ + 2x  (or d/dx as a fraction)", "derivative with steps"], ["lim x→0 sin(x)/x  (type lim, then _)", "limit, with L'Hôpital if needed"], ["solve x + y = 3, x − y = 1", "systems"], ["factor x² − 5x + 6 · expand (x+1)³", "rewrite"], ["y = x² + a", "graph + a slider for a"], ["5 kΩ · 2 mA", "units (plain text input works best)"]];
+    box.append(el("h2", { text: "What you can type" }), el("div", { class: "mp-helplist" }, ...rows.map(([a, b]) => el("div", {}, el("code", { text: a }), el("span", { text: b })))),
+      el("p", { class: "help-text", text: "Tap an answer to show it as exact, decimal, rounded, scientific, engineering or a fraction. Tap Steps to see how it was worked out, and Use to keep working with the result." }),
+      el("div", { class: "actions" }, el("button", { class: "btn primary", text: "Got it", onclick: () => done() })));
+  });
+}
+// live preview graph at the bottom of the panel
+function drawMathGraph(graph) {
+  const box = $("#mpGraph");
+  if (!mathEd || !graph.length) { box.hidden = true; return; }
+  box.hidden = false;
+  const cvs = box.querySelector("canvas"), w = box.clientWidth || 360, h = 220, dpr = Math.min(3, window.devicePixelRatio || 1);
+  if (cvs.width !== Math.round(w * dpr) || cvs.height !== Math.round(h * dpr)) { cvs.width = Math.round(w * dpr); cvs.height = Math.round(h * dpr); cvs.style.height = h + "px"; }
+  const g = mathEd.g || (mathEd.g = { rows: [], params: {}, view: MX.defaultView(w, h) });
+  g.rows = graph.map((x, k) => ({ src: x.src, color: MX.GRAPH_COLORS[k % MX.GRAPH_COLORS.length], _c: x.c }));
+  for (const r of g.rows) for (const p of r._c.params || []) if (!(p in g.params)) g.params[p] = 1;
+  const c = cvs.getContext("2d"); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
+  try { MX.drawGraph(c, g, S.mathScope, w, h, dpr, graphTheme(darkScheme.matches)); } catch (e) { console.warn(e); }
+}
+function bindMathGraph() {
+  const box = $("#mpGraph"), cvs = box.querySelector("canvas"), pts = new Map(); let last = null;
+  const redraw = () => mathEd && drawMathGraph(graphableRows(mathEd.it, true));
+  const zoom = (f, fx = 0.5, fy = 0.5) => { const g = mathEd && mathEd.g; if (!g) return; if (MX.is3D(g)) { const v3 = g.view3 || (g.view3 = MX.defaultView3()); v3.r = G.clamp(v3.r * f, 0.05, 1e6); } else { const v = g.view, cx = v.xmin + (v.xmax - v.xmin) * fx, cy = v.ymax - (v.ymax - v.ymin) * fy; v.xmin = cx - (cx - v.xmin) * f; v.xmax = cx + (v.xmax - cx) * f; v.ymin = cy - (cy - v.ymin) * f; v.ymax = cy + (v.ymax - cy) * f; } redraw(); };
+  cvs.addEventListener("pointerdown", e => { cvs.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); last = null; });
+  cvs.addEventListener("pointermove", e => {
+    if (!pts.has(e.pointerId) || !mathEd || !mathEd.g) return;
+    const prev = pts.get(e.pointerId), cur = { x: e.clientX, y: e.clientY }; pts.set(e.pointerId, cur);
+    const g = mathEd.g, r = cvs.getBoundingClientRect();
+    if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a.x - b.x, a.y - b.y); if (last) zoom(last / d, ((a.x + b.x) / 2 - r.left) / r.width, ((a.y + b.y) / 2 - r.top) / r.height); last = d; return; }
+    if (MX.is3D(g)) { const v3 = g.view3 || (g.view3 = MX.defaultView3()); v3.az += (cur.x - prev.x) * 0.01; v3.el = G.clamp(v3.el + (cur.y - prev.y) * 0.01, -1.5, 1.5); redraw(); return; }
+    const v = g.view, dx = (cur.x - prev.x) / r.width * (v.xmax - v.xmin), dy = (cur.y - prev.y) / r.height * (v.ymax - v.ymin);
+    v.xmin -= dx; v.xmax -= dx; v.ymin += dy; v.ymax += dy; redraw();
+  });
+  const up = e => { pts.delete(e.pointerId); last = null; };
+  cvs.addEventListener("pointerup", up); cvs.addEventListener("pointercancel", up);
+  cvs.addEventListener("wheel", e => { e.preventDefault(); e.stopPropagation(); const r = cvs.getBoundingClientRect(); zoom(Math.exp(e.deltaY * 0.0015), (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); }, { passive: false });
+  $("#mpGIn").addEventListener("click", () => zoom(1 / 1.4));
+  $("#mpGOut").addEventListener("click", () => zoom(1.4));
+  $("#mpGReset").addEventListener("click", () => { if (mathEd && mathEd.g) { const b = $("#mpGraph"); mathEd.g.view = MX.defaultView(b.clientWidth || 360, 220); delete mathEd.g.view3; redraw(); } });
+  $("#mpGPlace").addEventListener("click", () => { if (mathEd) graphFromMath(mathEd.it, mathEd.g); });
 }
 function closeMath() {
   if (!mathEd) return;
-  const { it, isNew, before } = mathEd; mathEd = null;
-  $("#mathCard").hidden = true; showKb(false, true); $("#mcInput").blur();
+  const { it, isNew, before } = mathEd; mathEd = null; clearTimeout(mathTimer);
+  $("#mathPanel").hidden = true; showKb(false, true); layoutMathPanel();
+  if (document.activeElement && $("#mathPanel").contains(document.activeElement)) document.activeElement.blur();
+  $("#mpRows").innerHTML = "";
   while (it.lines.length && !it.lines[it.lines.length - 1].trim()) it.lines.pop();
+  it.tex = (it.tex || []).slice(0, it.lines.length);
   const empty = !it.lines.some(l => l.trim());
   if (isNew) {
     if (empty) removeItem(it);
     else { it.z = ++S.maxZ; S.list.sort((p, q) => p.z - q.z); pushOp({ added: [it] }); }
   } else if (empty) {
     restore(it, before); removeItem(it); pushOp({ removed: [it] });
-  } else if (JSON.stringify(before.lines) !== JSON.stringify(it.lines) || before.check !== it.check) {
+  } else if (JSON.stringify([before.lines, before.check, before.fmt, before.rowFmt]) !== JSON.stringify([it.lines, it.check, it.fmt, it.rowFmt])) {
     pushOp({ xf: [{ it, a: before, b: snap(it) }] });
   }
-  invalidateShape(it); recomputeMath(true); invalidate();
+  invalidateShape(it); recomputeMath(true); markDirty(); invalidate();
 }
-function graphableRows(it) {
+function graphableRows(it, detailed) {
   const rows = [];
-  for (const line of it.lines) {
-    if (!line.trim()) continue;
+  it.lines.forEach((line, i) => {
+    if (!line.trim()) return;
     const a = MX.analyze(line);
-    if (a.kind === "func" && a.params.length === 1) { rows.push(`${a.name}(x)`); continue; }
-    if (["deriv", "solve", "simplify", "cont"].includes(a.kind)) continue;
+    if (a.kind === "func" && a.params.length === 1 && !/^(integral|derivative)\(|^d\/d/.test(a.rhs.trim())) { const src = `${a.name}(x)`; rows.push({ i, src, c: MX.compileRow(src, S.mathScope) }); return; }
+    if (a.kind === "func") { const src = `${a.name}(x)`, c = MX.compileRow(src, S.mathScope); if (c.type !== "error" && c.type !== "empty") rows.push({ i, src, c }); return; }
+    if (["deriv", "solve", "simplify", "expand", "factor", "cont", "integral", "limit"].includes(a.kind)) return;
     const c = MX.compileRow(line, S.mathScope);
-    if (c.type === "empty" || c.type === "error") continue;
-    if (a.kind === "expr" && c.type === "fx" && !MX.freeSymbols(a.expr, S.mathScope).has("x")) continue;
-    if (a.kind === "assign" && !MX.freeSymbols(a.rhs, S.mathScope).size) continue;
-    if (a.kind === "eq" && new Set([...MX.freeSymbols(a.lhs, S.mathScope), ...MX.freeSymbols(a.rhs, S.mathScope)]).size < 2) continue;
-    rows.push(line.trim());
-  }
-  return rows;
+    if (c.type === "empty" || c.type === "error") return;
+    if (a.kind === "expr" && c.type === "fx" && !MX.freeSymbols(a.expr, S.mathScope).has("x")) return;
+    if (a.kind === "assign" && !MX.freeSymbols(a.rhs, S.mathScope).size) return;
+    if (a.kind === "eq" && new Set([...MX.freeSymbols(a.lhs, S.mathScope), ...MX.freeSymbols(a.rhs, S.mathScope)]).size < 2) return;
+    rows.push({ i, src: line.trim(), c });
+  });
+  return detailed ? rows : rows.map(r => r.src);
 }
-function graphFromMath(it) {
+function graphFromMath(it, g) {
   const rows = graphableRows(it);
   if (!rows.length) { toast("Nothing to graph here yet. Try y = x², x² + y² = 9 or r = 2cos θ."); return; }
   const b = wbox(it), p = w2s(b.x1, (b.y0 + b.y1) / 2);
   if (mathEd) closeMath();
-  createGraph(rows, Math.min(p.x + 260, W - 240), p.y);
+  const gr = createGraph(rows, Math.min(p.x + 260, W - 240), p.y);
+  if (g && gr && g.view) { gr.view = Object.assign({}, g.view); if (g.view3) gr.view3 = Object.assign({}, g.view3); bumpGraph(gr); }
 }
 
 // ---------- math keyboard ----------
@@ -2260,13 +2502,14 @@ function buildKb() {
 function showKb(on, keepPref) {
   buildKb();
   $("#mathKb").hidden = !on;
-  const inp = $("#mcInput"); inp.setAttribute("inputmode", on ? "none" : "text");
-  $("#mcKb").setAttribute("aria-pressed", String(on));
+  for (const t of $("#mathPanel").querySelectorAll(".mp-field textarea, .mp-plain")) t.setAttribute("inputmode", on ? "none" : "text");
+  $("#mpKb").setAttribute("aria-pressed", String(on));
   if (!keepPref) { prefs.mathKb = on; savePrefs(); }
   positionMathCard();
 }
 function kbPress(val) {
   const t = kbTarget; if (!t) return;
+  if (t.mq) { mqPress(t.mq, val); return; }
   const s = t.selectionStart, e2 = t.selectionEnd;
   if (val === "BACK") { if (s === e2 && s > 0) t.setRangeText("", s - 1, s, "end"); else t.setRangeText("", s, e2, "end"); }
   else if (val === "LEFT") t.setSelectionRange(Math.max(0, s - 1), Math.max(0, s - 1));
@@ -2280,6 +2523,23 @@ function kbPress(val) {
   t.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+// the math keys --> MathQuill commands, so ÷ makes a real fraction and √ a real root
+function mqPress(mf, val) {
+  const i = mathEd ? mathEd.focus : 0;
+  const map = {
+    "BACK": () => mf.keystroke("Backspace"), "LEFT": () => mf.keystroke("Left"), "RIGHT": () => mf.keystroke("Right"),
+    "ENTER": () => mathEd && insertMathRow(i + 1, ""),
+    "√(": () => mf.cmd("\\sqrt"), "^": () => mf.cmd("^"), "²": () => mf.write("^2"), "÷": () => mf.cmd("\\frac"), "×": () => mf.cmd("\\cdot"), "−": () => mf.typedText("-"),
+    "π": () => mf.cmd("\\pi"), "θ": () => mf.cmd("\\theta"),
+    "d/dx ": () => { mf.write("\\frac{d}{dx}\\left(\\right)"); mf.keystroke("Left"); },
+    "integral(|, x, 0, 1)": () => { mf.write("\\int_{0}^{1}dx"); mf.keystroke("Left"); mf.keystroke("Left"); },
+    "limit(|, x, 0)": () => mf.write("\\lim_{x\\to 0}"),
+    "series(|, n, 1, 10)": () => { mf.write("\\sum_{n=1}^{10}"); },
+    "solve ": () => mf.typedText("solve "), "[|]": () => mf.typedText("["), " to ": () => mf.typedText(" to ")
+  };
+  if (map[val]) map[val](); else if (/^[a-z]+\($/.test(val)) mf.typedText(val); else mf.typedText(val);
+  mf.focus();
+}
 // ---------- graphs ----------
 let graphEd = null, graphSaveTimer = 0;
 function scheduleGraphSave() { clearTimeout(graphSaveTimer); graphSaveTimer = setTimeout(() => markDirty(), 500); }
@@ -2289,6 +2549,7 @@ function createGraph(rows, sx, sy) {
   const tl = s2w(sx - w / 2, sy - h / 2);
   const it = { id: uid(), t: "gr", rows: (rows.length ? rows : ["y = x^2"]).map((src, i) => ({ src, color: MX.GRAPH_COLORS[i % MX.GRAPH_COLORS.length] })), params: {}, view: MX.defaultView(w, h), w, h, ox: tl.x, oy: tl.y, u, rot: -S.cam.r };
   addItems([it]); openGraphPanel(it);
+  return it;
 }
 function openGraphPanel(it) {
   if (mathEd) closeMath(); commitText(); closePopovers();
@@ -2612,38 +2873,41 @@ function fitBox(b, margin = 0.72) {
   const z = G.clamp(Math.min(W * margin / bw, (H - 160) * margin / bh), S.mode === "doc" ? DOC_ZMIN : ZMIN, ZMAX);
   return { cx: (b.x0 + b.x1) / 2, cy: (b.y0 + b.y1) / 2, z, r: S.cam.r };
 }
-function openMarks(anchor) {
-  togglePop("#eMarks", anchor, pop => {
-    const add = iconBtn("plus", "Bookmark this view");
-    add.addEventListener("click", addMark);
-    pop.append(el("header", { class: "lhead" }, el("h3", { text: "Bookmarks" }), add));
-    const list = el("div", { class: "bm-list" });
-    if (!S.marks.length) list.append(el("p", { class: "help", text: "Save the current view (position and zoom) with +, then tap it to fly back. Handy when you zoom deep into a canvas." }));
-    S.marks.forEach((m, i) => {
-      const go = el("button", { class: "bm-go", onclick: () => { closePopovers(); flyTo(m.cam); } }, el("span", { html: icon("bookmark") }), el("span", { class: "bm-tx" }, el("strong", { text: m.name }), el("small", { text: fmtZoom(m.cam.z) + (m.page ? ` · page ${m.page}` : "") })));
-      const more = iconBtn("more", "Bookmark options", { class: "ib sm dim" });
-      more.addEventListener("click", e => {
-        e.stopPropagation();
-        menu(more, [
-          { label: "Update to this view", icon: "fit", action: () => { m.cam = camCopy(); markDirty(); toast("Bookmark updated", 1200); } },
-          { label: "Rename", icon: "edit", action: async () => { const v = await promptDialog({ title: "Rename bookmark", value: m.name }); if (v) { m.name = v; markDirty(); } } },
-          "sep",
-          { label: "Delete", icon: "trash", danger: true, action: () => { S.marks.splice(i, 1); markDirty(); } }
-        ], { align: "right" });
-      });
-      list.append(el("div", { class: "bm-row" }, go, more));
+function openMarks(anchor) { togglePop("#eMarks", anchor, renderMarks); }
+// rebuilds the list in place --> called after every add / rename / delete so the change shows right away
+function renderMarks(pop) {
+  if (!pop) { pop = $("#eMarks"); if (!pop || pop.hidden) return; }
+  pop.innerHTML = "";
+  const add = iconBtn("plus", "Bookmark this view");
+  add.addEventListener("click", e => { e.stopPropagation(); addMark(); });
+  pop.append(el("header", { class: "lhead" }, el("h3", { text: "Bookmarks" }), add));
+  const list = el("div", { class: "bm-list" });
+  if (!S.marks.length) list.append(el("p", { class: "help", text: "Save the current view (position and zoom) with +, then tap it to fly back. Handy when you zoom deep into a canvas." }));
+  S.marks.forEach((m, i) => {
+    const go = el("button", { class: "bm-go", onclick: () => { closePopovers(); flyTo(m.cam); toast(m.name, 900); } }, el("span", { html: icon("bookmark") }), el("span", { class: "bm-tx" }, el("strong", { text: m.name }), el("small", { text: fmtZoom(m.cam.z) + (m.page ? ` · page ${m.page}` : "") })));
+    const more = iconBtn("more", "Bookmark options", { class: "ib sm dim" });
+    more.addEventListener("click", e => {
+      e.stopPropagation();
+      menu(more, [
+        { label: "Update to this view", icon: "fit", action: () => { m.cam = camCopy(); markDirty(); renderMarks(); toast("Bookmark updated", 1200); } },
+        { label: "Rename", icon: "edit", action: async () => { const v = await promptDialog({ title: "Rename bookmark", value: m.name }); if (v) { m.name = v; markDirty(); renderMarks(); } } },
+        "sep",
+        { label: "Delete", icon: "trash", danger: true, action: () => { S.marks.splice(i, 1); markDirty(); renderMarks(); } }
+      ], { align: "right" });
     });
-    pop.append(list, el("div", { class: "bm-actions" },
-      el("button", { class: "btn small", disabled: !viewHist.length, onclick: () => { closePopovers(); goBack(); }, html: icon("backtrack") + "<span>Go back</span>" }),
-      el("button", { class: "btn small", onclick: () => { closePopovers(); pushView(); fitView(); }, html: icon("fit") + "<span>Show everything</span>" })));
+    list.append(el("div", { class: "bm-row" }, go, more));
   });
+  pop.append(list, el("div", { class: "bm-actions" },
+    el("button", { class: "btn small", disabled: !viewHist.length, onclick: () => { closePopovers(); goBack(); }, html: icon("backtrack") + "<span>Go back</span>" }),
+    el("button", { class: "btn small", onclick: () => { closePopovers(); pushView(); fitView(); }, html: icon("fit") + "<span>Show everything</span>" })));
 }
 async function addMark() {
   const def = S.mode === "doc" ? `Page ${currentPageIndex() + 1}` : `View ${S.marks.length + 1}`;
+  const cam = camCopy(); // grab the view now, before the dialog shows up
   const name = await promptDialog({ title: "Bookmark this view", value: def, ok: "Save" });
   if (!name) return;
-  S.marks.push({ id: uid(), name, cam: camCopy(), page: S.mode === "doc" ? currentPageIndex() + 1 : null, created: Date.now() });
-  markDirty(); toast("Bookmarked", 1000);
+  S.marks.push({ id: uid(), name, cam, page: S.mode === "doc" ? currentPageIndex() + 1 : null, created: Date.now() });
+  markDirty(); renderMarks(); toast("Bookmarked", 1000);
 }
 
 // ---------- focus timer ----------
@@ -2828,7 +3092,7 @@ async function pdfText(blob, page) {
 function textIndex() {
   const parts = [];
   for (const it of S.list) { if (it.t === "tx" || it.t === "nt") parts.push(it.text); else if (it.t === "mx") parts.push(it.lines.join(" ")); else if (it.t === "cc" && it.label) parts.push(it.label); }
-  for (const h of S.hw) parts.push(h.text);
+  for (const h of S.hw) parts.push(h.text, h.alt || "");
   for (const k in S.pdfText) parts.push(S.pdfText[k]);
   return parts.join(" • ").replace(/\s+/g, " ").slice(0, 40000);
 }
@@ -2841,7 +3105,7 @@ async function runSearch(q) {
     if (it.t === "tx") { text = it.text; label = "Text"; } else if (it.t === "nt") { text = it.text; label = "Sticky note"; } else if (it.t === "mx") { text = it.lines.join("  "); label = "Math"; } else if (it.t === "cc") { text = it.label || ""; label = "Circuit"; }
     if (text && text.toLowerCase().includes(ql)) out.push({ label, snip: snippet(text, ql), box: wbox(it) });
   }
-  for (const h of S.hw) if (h.text.toLowerCase().includes(ql)) {
+  for (const h of S.hw) if (hwMatch(h, ql)) {
     let box = h.box;
     if (h.pg) { const p = S.pageMap.get(h.pg); if (!p) continue; box = { x0: p._x + h.box.x0, y0: p._y + h.box.y0, x1: p._x + h.box.x1, y1: p._y + h.box.y1 }; }
     out.push({ label: "Handwriting", snip: snippet(h.text, ql), box });
@@ -2858,6 +3122,7 @@ function focusResult(r) {
   flyTo(fitBox(r.box, 0.6));
   flash = { box: r.box, until: performance.now() + 1800 }; invalidateOverlay();
 }
+const hwMatch = (h, ql) => { const t = (h.text + " " + (h.alt || "")).toLowerCase(); return t.includes(ql) || t.replace(/\s+/g, "").includes(ql.replace(/\s+/g, "")); };
 function openSearch(anchor) {
   togglePop("#eSearch", anchor, pop => {
     const inp = el("input", { class: "field", id: "esq", type: "search", placeholder: "Search this file", autocomplete: "off" });
@@ -2869,30 +3134,49 @@ function openSearch(anchor) {
       if (!q) { status.textContent = searchHelp(); return; }
       status.textContent = "Searching…";
       const res = await runSearch(q); if (my !== seq) return;
-      status.textContent = res.length ? `${res.length} result${res.length === 1 ? "" : "s"}` : "No matches. Handwriting is only searchable after Read handwriting.";
+      status.textContent = res.length ? `${res.length} result${res.length === 1 ? "" : "s"}` : (prefs.hw === "off" ? "No matches. Turn on handwriting reading below to search what you wrote with the pen." : "No matches.");
       for (const r of res.slice(0, 80)) list.append(el("button", { class: "sr-row", onclick: () => focusResult(r) }, el("small", { text: r.label }), el("span", { text: r.snip })));
     }, 200); };
     inp.addEventListener("input", go);
     inp.addEventListener("keydown", e => e.stopPropagation());
-    const hw = el("button", { class: "btn small", id: "hwBtn", onclick: () => readHandwriting(hw, status), html: icon("pen-ball") + "<span>Read handwriting</span>" });
-    pop.append(el("h3", { text: "Search" }), inp, el("div", { class: "sr-tools" }, hw), status, list);
+    const hwBox = el("div", { class: "sr-hw" });
+    const drawHw = () => {
+      hwBox.innerHTML = "";
+      const mode = segmented("hwMode", [["google", "Free"], ["ai", "AI key"], ["off", "Off"]], prefs.hw, v => {
+        prefs.hw = v; savePrefs(); drawHw(); status.textContent = searchHelp();
+        if (v === "google") readHandwriting({ status }).then(go);
+      });
+      const lang = el("select", { class: "field sm", "aria-label": "Handwriting language", onchange: e => { prefs.hwLang = e.target.value; savePrefs(); S.hw = []; hwCache.clear(); markDirty(); readHandwriting({ status }).then(go); } },
+        ...[["en", "English"], ["fr", "Français"], ["it", "Italiano"], ["es", "Español"], ["de", "Deutsch"]].map(([v, l]) => el("option", { value: v, text: l, selected: prefs.hwLang === v })));
+      const now = el("button", { class: "btn small", disabled: prefs.hw === "off", onclick: () => readHandwriting({ status, force: true, btn: now }).then(go), html: icon("pen-ball") + "<span>Read now</span>" });
+      hwBox.append(el("div", { class: "sr-hw-row" }, el("strong", { text: "Handwriting" }), mode.node), el("div", { class: "sr-hw-row" }, lang, now),
+        el("p", { class: "help small", text: prefs.hw === "google" ? "Reads your pen writing automatically a few seconds after you stop writing. Uses Google's free handwriting recognition: only the pen strokes (not pictures of the page) are sent to Google, and it needs internet." : prefs.hw === "ai" ? "Uses your AI tutor key to read pictures of your handwriting. Tap Read now after writing." : "Handwriting isn't read, so only typed text, math, sticky notes and PDF text are searchable." }));
+    };
+    drawHw();
+    pop.append(el("h3", { text: "Search" }), inp, status, list, hwBox);
     status.textContent = searchHelp();
     setTimeout(() => inp.focus(), 50);
   });
 }
 function searchHelp() {
   const n = S.hw.length;
-  return `Finds typed text, sticky notes, math and PDF text. ${n ? `Handwriting: ${n} area${n === 1 ? "" : "s"} read so far.` : "To search handwriting, tap Read handwriting (uses your AI tutor key)."}`;
+  return `Finds typed text, sticky notes, math, PDF text${prefs.hw !== "off" ? " and handwriting" : ""}.` + (prefs.hw !== "off" ? ` ${n} handwriting area${n === 1 ? "" : "s"} read so far.` : "");
 }
 function hashStr(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
+// groups strokes that touch (with a small gap) into areas --> sweep over boxes sorted by x so it stays fast on big canvases
 function strokeClusters() {
   const strokes = S.list.filter(it => it.t === "s" && it.pen !== "hl" && !(layerOf(it) || {}).hidden);
   const boxes = strokes.map(it => { const b = wbox(it), g = 46 * it.u; return { x0: b.x0 - g, y0: b.y0 - g, x1: b.x1 + g, y1: b.y1 + g }; });
   const parent = strokes.map((_, i) => i), find = i => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
-  for (let i = 0; i < strokes.length; i++) for (let j = i + 1; j < strokes.length; j++) {
-    if (S.mode === "doc" && strokes[i].pg !== strokes[j].pg) continue;
-    const a = boxes[i], b = boxes[j];
-    if (a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1) parent[find(i)] = find(j);
+  const order = strokes.map((_, i) => i).sort((a, b) => boxes[a].x0 - boxes[b].x0);
+  for (let oi = 0; oi < order.length; oi++) {
+    const i = order[oi], a = boxes[i];
+    for (let oj = oi + 1; oj < order.length; oj++) {
+      const j = order[oj], b = boxes[j];
+      if (b.x0 > a.x1) break;
+      if (S.mode === "doc" && strokes[i].pg !== strokes[j].pg) continue;
+      if (a.y0 <= b.y1 && b.y0 <= a.y1) parent[find(i)] = find(j);
+    }
   }
   const groups = new Map();
   strokes.forEach((it, i) => { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(it); });
@@ -2902,36 +3186,101 @@ function strokeClusters() {
     return { items: g, box: { x0, y0, x1, y1 }, sig: hashStr(g.map(i => i.id).sort().join(",")), pg: S.mode === "doc" ? g[0].pg : null };
   });
 }
-async function readHandwriting(btn, status) {
-  if (!aiReady()) { if (!(await openAiSetup())) return; }
-  const clusters = strokeClusters(), known = new Set(S.hw.map(h => h.sig));
-  const todo = clusters.filter(c => !known.has(c.sig));
-  // forget the areas that don't exist anymore
-  const live = new Set(clusters.map(c => c.sig)); S.hw = S.hw.filter(h => live.has(h.sig));
-  if (!todo.length) { status.textContent = "All handwriting here has been read already."; markDirty(); return; }
-  btn.disabled = true;
+// splits an area into lines of writing --> tall strokes set the lines, then small ones (dots, dashes, accents) join the closest line
+function hwLines(items) {
+  const st = items.map(it => { const b = wbox(it); return { it, b, cy: (b.y0 + b.y1) / 2, h: b.y1 - b.y0 }; });
+  const hs = st.map(s => s.h).sort((a, b) => a - b), med = Math.max(hs[Math.floor(hs.length / 2)] || 1, 1e-9);
+  const big = st.filter(s => s.h >= med * 0.35).sort((a, b) => b.h - a.h), small = st.filter(s => s.h < med * 0.35);
+  const lines = [];
+  for (const s of big) {
+    let best = null, bd = Infinity;
+    for (const L of lines) { const d = Math.abs(s.cy - L.cy); if (d < Math.max(L.h, s.h) * 0.6 && d < bd) { best = L; bd = d; } }
+    if (best) { best.items.push(s); best.y0 = Math.min(best.y0, s.b.y0); best.y1 = Math.max(best.y1, s.b.y1); }
+    else lines.push(best = { items: [s], y0: s.b.y0, y1: s.b.y1 });
+    best.cy = (best.y0 + best.y1) / 2; best.h = best.y1 - best.y0;
+  }
+  for (const s of small) {
+    let best = null, bd = Infinity;
+    for (const L of lines) { const d = s.cy < L.y0 ? L.y0 - s.cy : s.cy > L.y1 ? s.cy - L.y1 : 0; if (d < L.h * 1.1 && d < bd) { best = L; bd = d; } }
+    if (best) best.items.push(s); else lines.push({ items: [s], y0: s.b.y0, y1: s.b.y1, cy: s.cy, h: s.h });
+  }
+  return lines.sort((a, b) => a.cy - b.cy).map(L => L.items.map(s => s.it).sort((a, b) => S.list.indexOf(a) - S.list.indexOf(b)));
+}
+// one line of strokes --> the ink format Google's recognizer wants: [[xs], [ys], [times]] per stroke
+function hwInk(items) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const it of items) { const b = wbox(it); x0 = Math.min(x0, b.x0); y0 = Math.min(y0, b.y0); x1 = Math.max(x1, b.x1); y1 = Math.max(y1, b.y1); }
+  const k = 120 / Math.max(y1 - y0, 1e-12); let t = 0;
+  const ink = items.map(it => {
+    const P = it.pts, n = P.length / 3, step = Math.max(1, Math.floor(n / 80)), xs = [], ys = [], ts = [];
+    for (let i = 0; i < n; i += step) { const w = G.toWorldPt(it, P[i * 3], P[i * 3 + 1]); xs.push(Math.round((w.x - x0) * k)); ys.push(Math.round((w.y - y0) * k)); ts.push(t += 8); }
+    t += 120; return [xs, ys, ts];
+  });
+  return { ink, w: Math.max(1, Math.round((x1 - x0) * k)), h: 120 };
+}
+const hwCache = new Map();
+async function googleRead(lines) {
+  const out = [];
+  for (let i = 0; i < lines.length; i += 8) {
+    const batch = lines.slice(i, i + 8).map(hwInk);
+    const body = { options: "enable_pre_space", requests: batch.map(b => ({ writing_guide: { writing_area_width: b.w, writing_area_height: b.h }, ink: b.ink, language: prefs.hwLang || "en" })) };
+    const r = await fetch("https://inputtools.google.com/request?ime=handwriting&app=autodraw&dbg=1&cs=1&oe=UTF-8", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => null);
+    if (!r.ok || !j || j[0] !== "SUCCESS") throw new Error("The handwriting reader didn't answer. Check your internet.");
+    for (const res of j[1] || []) out.push((res && res[1]) || []);
+  }
+  return out;
+}
+async function readArea(c) {
+  if (prefs.hw === "ai") {
+    const b = c.box, bw = b.x1 - b.x0, bh = b.y1 - b.y0, k = Math.min(1200 / Math.max(bw, bh), 3 / Math.min(...c.items.map(i => i.u)));
+    const v = { cam: { cx: (b.x0 + b.x1) / 2, cy: (b.y0 + b.y1) / 2, z: k, r: 0 }, W: Math.max(32, Math.round(bw * k)), H: Math.max(32, Math.round(bh * k)), dpr: 1 };
+    const ids = new Set(c.items.map(i => i.id)), cv2 = document.createElement("canvas"); cv2.width = v.W; cv2.height = v.H;
+    const x = cv2.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, v.W, v.H);
+    const savedTone = S.bg.tone; S.bg.tone = "white";
+    renderScene(x, v, { transparent: true, pages: false, filter: it => ids.has(it.id) });
+    S.bg.tone = savedTone;
+    const bg = document.createElement("canvas"); bg.width = v.W; bg.height = v.H; const bx = bg.getContext("2d"); bx.fillStyle = "#fff"; bx.fillRect(0, 0, v.W, v.H); bx.drawImage(cv2, 0, 0);
+    return { text: (await callVision("Transcribe the handwriting in this image exactly. Write math in plain text (x^2, sqrt(x)). Reply with only the transcription, nothing else. If it's a drawing with no words, reply with a few words describing it.", bg.toDataURL("image/png"))).trim(), alt: "" };
+  }
+  const lines = hwLines(c.items), keys = lines.map(L => hashStr(L.map(i => i.id).join(",") + (prefs.hwLang || "en")));
+  const need = lines.filter((_, i) => !hwCache.has(keys[i]));
+  if (need.length) { const got = await googleRead(need); let gi = 0; lines.forEach((_, i) => { if (!hwCache.has(keys[i])) hwCache.set(keys[i], got[gi++] || []); }); }
+  const cands = keys.map(k => hwCache.get(k) || []);
+  return { text: cands.map(c => c[0] || "").filter(Boolean).join("\n"), alt: cands.map(c => c.slice(1, 4).join(" ")).join(" ") };
+}
+let hwBusy = false, hwTimer = 0;
+// called on every edit --> waits until you stop writing for a bit, then reads the new areas quietly
+function scheduleHw() {
+  if (prefs.hw !== "google") return;
+  clearTimeout(hwTimer); hwTimer = setTimeout(() => { if (isOpen && !action && !gesture) readHandwriting({ quiet: true }); }, 2500);
+}
+async function readHandwriting({ status, btn, force = false, quiet = false } = {}) {
+  if (hwBusy || prefs.hw === "off") return;
+  if (prefs.hw === "ai" && !aiReady()) { if (quiet || !(await openAiSetup())) return; }
+  if (prefs.hw === "google" && !navigator.onLine) { if (status) status.textContent = "You're offline. Handwriting will be read when you're back online."; return; }
+  const say = t => { if (status) status.textContent = t; };
+  const clusters = strokeClusters(), known = new Set(S.hw.map(h => h.sig)), live = new Set(clusters.map(c => c.sig));
+  const before = S.hw.length; S.hw = S.hw.filter(h => live.has(h.sig)); // forget the areas that don't exist anymore
+  let changed = S.hw.length !== before;
+  const todo = force && prefs.hw === "google" ? clusters : clusters.filter(c => !known.has(c.sig)); // forcing is cheap here, lines already read come from the cache
+  if (!todo.length) { say(searchHelp()); if (changed) markDirty(); return; }
+  hwBusy = true; if (btn) btn.disabled = true;
   let done = 0;
   try {
     for (const c of todo) {
-      status.textContent = `Reading handwriting ${done + 1} of ${todo.length}…`;
-      const b = c.box, bw = b.x1 - b.x0, bh = b.y1 - b.y0, k = Math.min(1200 / Math.max(bw, bh), 3 / Math.min(...c.items.map(i => i.u)));
-      const v = { cam: { cx: (b.x0 + b.x1) / 2, cy: (b.y0 + b.y1) / 2, z: k, r: 0 }, W: Math.max(32, Math.round(bw * k)), H: Math.max(32, Math.round(bh * k)), dpr: 1 };
-      const ids = new Set(c.items.map(i => i.id)), cv2 = document.createElement("canvas"); cv2.width = v.W; cv2.height = v.H;
-      const x = cv2.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, v.W, v.H);
-      const savedTone = S.bg.tone; S.bg.tone = "white";
-      renderScene(x, v, { transparent: true, pages: false, filter: it => ids.has(it.id) });
-      S.bg.tone = savedTone;
-      const bg = document.createElement("canvas"); bg.width = v.W; bg.height = v.H; const bx = bg.getContext("2d"); bx.fillStyle = "#fff"; bx.fillRect(0, 0, v.W, v.H); bx.drawImage(cv2, 0, 0);
-      const text = (await callVision("Transcribe the handwriting in this image exactly. Write math in plain text (x^2, sqrt(x)). Reply with only the transcription, nothing else. If it's a drawing with no words, reply with a few words describing it.", bg.toDataURL("image/png"))).trim();
-      const box = c.pg ? (() => { const p = S.pageMap.get(c.pg); return { x0: b.x0 - p._x, y0: b.y0 - p._y, x1: b.x1 - p._x, y1: b.y1 - p._y }; })() : b;
-      if (text) S.hw.push({ sig: c.sig, text, box, pg: c.pg });
-      done++;
-      if (done < todo.length && aiConf().provider === "gemini") await new Promise(r => setTimeout(r, 4200)); // wait between calls --> stays under the free per minute limits
+      say(`Reading handwriting ${done + 1} of ${todo.length}…`);
+      const { text, alt } = await readArea(c);
+      const box = c.pg ? (() => { const p = S.pageMap.get(c.pg); return { x0: c.box.x0 - p._x, y0: c.box.y0 - p._y, x1: c.box.x1 - p._x, y1: c.box.y1 - p._y }; })() : c.box;
+      S.hw = S.hw.filter(h => h.sig !== c.sig);
+      if (text) S.hw.push({ sig: c.sig, text, alt, box, pg: c.pg });
+      done++; changed = true;
+      if (prefs.hw === "ai" && done < todo.length && aiConf().provider === "gemini") await new Promise(r => setTimeout(r, 4200)); // wait between calls --> stays under the free per minute limits
     }
-    status.textContent = `Read ${done} handwriting area${done === 1 ? "" : "s"}. They're searchable now, here and from the library.`;
+    say(`Read ${done} handwriting area${done === 1 ? "" : "s"}. They're searchable now, here and from the library.`);
   } catch (e) {
-    status.textContent = `Stopped after ${done}: ${e.message || e}`;
-  } finally { btn.disabled = false; markDirty(); }
+    say(`Stopped after ${done}: ${e.message || e}`);
+  } finally { hwBusy = false; if (btn) btn.disabled = false; if (changed) markDirty(); }
 }
 
 // ---------- public API ----------
@@ -2977,7 +3326,6 @@ function bindOnce() {
   $("#cbUse").addEventListener("click", () => finishCard(true));
   $("#cbSkip").addEventListener("click", () => finishCard(false));
   $("#cbCancel").addEventListener("click", cancelCard);
-  $("#mcPractice").addEventListener("click", () => { if (!mathEd) return; const it = mathEd.it; if (it.practice) { it.practice.shown = !it.practice.shown; S.mathSig = ""; recomputeMath(true); renderMathCard(); $("#mcPractice").textContent = it.practice.shown ? "Hide answer" : "Show answer"; markDirty(); } else practiceFrom(it); });
   if (timer.running) timerStart(); else timerTick();
   { const q = $("#eQuick"); let lp = 0;
     q.addEventListener("pointerdown", e => { e.stopPropagation(); lp = setTimeout(() => { lp = -1; quickMenu(); }, 480); });
@@ -2986,19 +3334,19 @@ function bindOnce() {
     q.addEventListener("contextmenu", e => { e.preventDefault(); clearTimeout(lp); lp = -1; quickMenu(); }); }
   $("#eMoreTools").addEventListener("pointerdown", e => e.stopPropagation());
   $("#graphPanel").addEventListener("pointerdown", e => e.stopPropagation());
-  $("#mathCard").addEventListener("pointerdown", e => e.stopPropagation());
+  $("#mathPanel").addEventListener("pointerdown", e => e.stopPropagation());
+  $("#mathPanel").addEventListener("wheel", e => e.stopPropagation(), { passive: true });
   $("#mathKb").addEventListener("pointerdown", e => e.stopPropagation());
-  $("#mcInput").addEventListener("input", mathInput);
-  $("#mcInput").addEventListener("focus", () => { kbTarget = $("#mcInput"); });
-  $("#mcInput").addEventListener("keydown", e => { if (e.key === "Escape") { e.preventDefault(); closeMath(); } });
-  $("#mcDone").addEventListener("click", () => closeMath());
-  $("#mcAsk").addEventListener("click", () => { const t = $("#mcTutor"); t.hidden = !t.hidden; $("#mcAsk").setAttribute("aria-pressed", String(!t.hidden)); if (!t.hidden) { kbTarget = $("#mtQ"); if (!aiReady()) askTutor(); } positionMathCard(); });
+  $("#mpDone").addEventListener("click", () => closeMath());
+  $("#mpFmt").addEventListener("click", e => { e.stopPropagation(); if (mathEd) blockFormatMenu(e.currentTarget); });
+  $("#mpCheck").addEventListener("click", e => { if (!mathEd) return; const it = mathEd.it; it.check = it.check === false; e.currentTarget.setAttribute("aria-pressed", String(it.check !== false)); mathChanged(true); });
+  $("#mpMore").addEventListener("click", e => { e.stopPropagation(); if (mathEd) mathMoreMenu(e.currentTarget); });
+  $("#mpKb").addEventListener("click", () => { showKb($("#mathKb").hidden); layoutMathPanel(); if (mathEd) focusRow(mathEd.focus); });
   $("#mtSend").addEventListener("click", askTutor);
-  $("#mtQ").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); askTutor(); } });
+  $("#mtQ").addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Enter") { e.preventDefault(); askTutor(); } });
   $("#mtQ").addEventListener("focus", () => { kbTarget = $("#mtQ"); });
-  $("#mcKb").addEventListener("click", () => showKb($("#mathKb").hidden));
-  $("#mcGraph").addEventListener("click", () => { if (mathEd) graphFromMath(mathEd.it); });
-  $("#mcCheck").addEventListener("click", e => { if (!mathEd) return; const it = mathEd.it; it.check = it.check === false; e.currentTarget.setAttribute("aria-pressed", String(it.check !== false)); recomputeMath(true); renderMathCard(); });
+  $("#mtClose").addEventListener("click", () => { $("#mcTutor").hidden = true; if (mathEd) focusRow(mathEd.focus); });
+  bindMathGraph();
   const ted = $("#ted");
   ted.addEventListener("input", positionText);
   ted.addEventListener("blur", () => setTimeout(() => { if (editing && document.activeElement !== ted) commitText(); }, 0));

@@ -14,10 +14,13 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="stylesheet" href="vendor/mq/mathquill.css">
 <link rel="stylesheet" href="css/app.css">
 <script src="vendor/pdf.min.js" defer></script>
 <script src="vendor/pdf-lib.min.js" defer></script>
 <script src="vendor/math.min.js" defer></script>
+<script src="vendor/jquery.min.js" defer></script>
+<script src="vendor/mq/mathquill.min.js" defer></script>
 <script type="module" src="js/main.js"></script>
 </head>
 <body>
@@ -109,25 +112,34 @@
     <button id="cbCancel" class="ib sm" aria-label="Cancel"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
   <aside id="graphPanel" class="gpanel chrome" hidden aria-label="Graph"></aside>
-  <div id="mathCard" class="mathcard chrome" hidden>
-    <div class="mc-head">
-      <span class="mc-title"><svg class="i" viewBox="0 0 24 24"><path d="M2.5 13.5h2.6l2.6 6.5L12.4 4H21"/><path d="M14.5 11.5l5 6M19.5 11.5l-5 6"/></svg>Math</span>
-      <div class="mc-actions">
-        <button id="mcPractice" class="chipbtn" title="Make a practice version with new numbers">Practice</button>
-        <button id="mcAsk" class="chipbtn tutor" aria-pressed="false" title="Ask the AI tutor about this block">Ask tutor</button>
-        <button id="mcCheck" class="chipbtn" aria-pressed="true" title="Check each line against the one above">Check steps</button>
-        <button id="mcGraph" class="chipbtn" title="Graph this block"><svg class="i" viewBox="0 0 24 24"><path d="M4 3.5v16.5h16.5"/><path d="M6.5 16c2.5-7 5-9.5 7-5.5s3.5 3 5.5-3.5"/></svg>Graph</button>
-        <button id="mcKb" class="ib sm" aria-pressed="true" aria-label="Math keyboard" title="Math keyboard"><svg class="i" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2.2"/><path d="M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M7.5 14h9"/></svg></button>
-        <button id="mcDone" class="btn small primary">Done</button>
+  <aside id="mathPanel" class="mpanel chrome" hidden aria-label="Math">
+    <header class="mp-head">
+      <span class="mp-title"><svg class="i" viewBox="0 0 24 24"><path d="M2.5 13.5h2.6l2.6 6.5L12.4 4H21"/><path d="M14.5 11.5l5 6M19.5 11.5l-5 6"/></svg>Math</span>
+      <div class="mp-tools">
+        <button id="mpFmt" class="chipbtn" title="How answers are shown">Answer: Auto</button>
+        <button id="mpCheck" class="chipbtn" aria-pressed="true" title="Check each line against the one above">Check steps</button>
       </div>
-    </div>
-    <div class="mc-body"><textarea id="mcInput" rows="2" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-label="Math"></textarea><div id="mcRes" class="mc-res" aria-live="polite"></div></div>
-    <p id="mcTip" class="mc-tip"></p>
+      <div class="mp-tools mp-right">
+        <button id="mpKb" class="ib sm" aria-pressed="true" aria-label="Math keyboard" title="Math keyboard"><svg class="i" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2.2"/><path d="M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M7.5 14h9"/></svg></button>
+        <button id="mpMore" class="ib sm" aria-label="More" title="More"><svg class="i" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18.5" cy="12" r="1.3"/></svg></button>
+        <button id="mpDone" class="btn small primary">Done</button>
+      </div>
+    </header>
+    <div id="mpRows" class="mp-rows"></div>
     <div id="mcTutor" class="mc-tutor" hidden>
-      <div class="mt-row"><input id="mtQ" class="field" placeholder="Ask about this problem, or leave empty for a hint" autocomplete="off"><button id="mtSend" class="btn small primary">Ask</button></div>
+      <div class="mt-row"><input id="mtQ" class="field" placeholder="Ask about this problem, or leave empty for a hint" autocomplete="off"><button id="mtSend" class="btn small primary">Ask</button><button id="mtClose" class="ib sm dim" aria-label="Close tutor"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
       <div id="mtOut" class="mt-out" aria-live="polite"></div>
     </div>
-  </div>
+    <div id="mpGraph" class="mp-graph" hidden>
+      <canvas aria-label="Live graph"></canvas>
+      <div class="mp-gbar">
+        <button id="mpGIn" class="ib sm" aria-label="Zoom in"><svg class="i" viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg></button>
+        <button id="mpGOut" class="ib sm" aria-label="Zoom out"><svg class="i" viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
+        <button id="mpGReset" class="ib sm" aria-label="Reset view"><svg class="i" viewBox="0 0 24 24"><path d="M4 9V4h5M20 15v5h-5M4 15v5h5M20 9V4h-5"/></svg></button>
+        <button id="mpGPlace" class="btn small">Put on canvas</button>
+      </div>
+    </div>
+  </aside>
   <div id="mathKb" class="mathkb chrome" hidden></div>
   <textarea id="ted" hidden rows="1" spellcheck="true" autocapitalize="sentences" aria-label="Text"></textarea>
   <input id="colorPick" type="color" class="color-input" tabindex="-1" aria-label="Pick a colour">

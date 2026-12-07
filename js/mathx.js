@@ -1,8 +1,13 @@
 // Math engine --> evaluates math blocks (variables, functions, units, matrices), solves equations
 // and systems, checks each step against the one above, fits curves and plots graphs
 // Runs fully offline on top of math.js
+import * as CAS from "./cas.js";
 const M = () => window.math;
 export const ready = () => !!window.math;
+export { CAS };
+// answer format used while a block is evaluated --> { mode: auto | exact | decimal | fixed | sig | sci | eng | frac | mixed, digits }
+let FMT = { mode: "auto", digits: 4 };
+export const FORMATS = CAS.FORMATS;
 
 // ---------- input normalisation (handwriting via Scribble + the math keyboard) ----------
 const SUP = { "⁰": "0", "¹": "1", "²": "2", "³": "3", "⁴": "4", "⁵": "5", "⁶": "6", "⁷": "7", "⁸": "8", "⁹": "9", "⁺": "+", "⁻": "-", "ⁿ": "n", "ˣ": "x", "ʸ": "y" };
@@ -19,12 +24,24 @@ export function normalize(src) {
   s = s.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿˣʸ]+/g, m => "^(" + [...m].map(c => SUP[c]).join("") + ")");
   s = s.replace(new RegExp(`\\b(${FNS})\\s+([a-zA-Z0-9.]+(?:\\^[a-zA-Z0-9.]+)?)`, "g"), "$1($2)");
   s = s.replace(/\blog\s*\(/g, "log10(").replace(/\bln\s*\(/g, "log(");
+  s = intText(s);
   return s;
+}
+// "integral x^2 dx", "integral_0^1 x^2 dx", "integrate sin(x) dx" --> integral(x^2, x) / integral(x^2, x, 0, 1)
+function intText(s) {
+  const m = /^(?:integral|integrate)\s*(?:_\s*(\([^)]*\)|[^\s^]+)\s*\^\s*(\([^)]*\)|\S+?)\s+|\s+|(?=\())(.+?)\s*\*?\s*d([a-zA-Z])\s*$/.exec(s);
+  if (!m || /^integral\s*\(.*,/.test(s)) return s;
+  const strip = t => t && t.replace(/^\((.*)\)$/, "$1");
+  return m[1] != null ? `integral(${m[3]}, ${m[4]}, ${strip(m[1])}, ${strip(m[2])})` : `integral(${m[3]}, ${m[4]})`;
 }
 // Pretty display for the canvas --> superscripts, √, ·, π …
 const TO_SUP = { "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹", "+": "⁺", "-": "⁻", "n": "ⁿ", "x": "ˣ", "y": "ʸ", "i": "ⁱ" };
 export function pretty(src) {
   let s = String(src || "");
+  // integral(f, x, a, b) --> ∫₀¹ f dx style for the canvas
+  const tc = topCall(s.trim());
+  if (tc && tc.name === "integral" && tc.args.length >= 2) { const [f, v, a, b] = tc.args.map(x => x.trim()); return a != null ? `∫[${pretty(a)}→${pretty(b)}] ${pretty(f)} d${v}` : `∫ ${pretty(f)} d${v}`; }
+  if (tc && tc.name === "limit" && tc.args.length === 3) { const [f, v, a] = tc.args.map(x => x.trim()); return `lim ${v}→${pretty(a)} ${pretty(f)}`; }
   const sup = (m, g) => [...g].every(c => TO_SUP[c]) ? [...g].map(c => TO_SUP[c]).join("") : m;
   s = s.replace(/\s*\^\s*\((-?[0-9n]+|[xyi])\)/g, sup).replace(/\s*\^\s*(-?[0-9]+|[nxyi])(?![\w(])/g, sup);
   s = s.replace(/\bsqrt\s*\(/g, "√(").replace(/\bpi\b/g, "π").replace(/\btheta\b/g, "θ").replace(/\s*\*\s*/g, "·")
@@ -84,10 +101,7 @@ export function fmtNum(x) {
   if (typeof x !== "number") return fmt(x);
   if (Number.isNaN(x)) return "undefined";
   if (!isFinite(x)) return x > 0 ? "∞" : "−∞";
-  if (Math.abs(x) < 1e-12) return "0";
-  const s = M().format(x, { precision: 10, lowerExp: -7, upperExp: 12 }).replace(/^-/, "−");
-  const fr = niceFraction(x);
-  return fr ? `${fr} ≈ ${M().format(x, { precision: 6 }).replace(/^-/, "−")}` : s;
+  return CAS.formatNumber(x, FMT);
 }
 function prettyUnit(t) { return t.replace(/([kMGTmunp]?)ohm\b/g, "$1Ω").replace(/(^|[\s(*/])u(?=[A-ZΩa-z])/g, "$1µ").replace(/ \/ /g, "/").replace(/ \* /g, "·"); }
 export function fmt(v) {
@@ -99,7 +113,7 @@ export function fmt(v) {
   try {
     if (m.isResultSet && m.isResultSet(v)) return fmt(v.entries[v.entries.length - 1]);
     if (v.isNode) return pretty(v.toString({ implicit: "hide", parenthesis: "auto" }));
-    if (m.isUnit(v)) return prettyUnit(m.format(v, { precision: 5 }));
+    if (m.isUnit(v)) { const mode = FMT.mode, p = FMT.digits || 4; return prettyUnit(mode === "sci" ? m.format(v, { notation: "exponential", precision: p }) : mode === "eng" ? m.format(v, { notation: "engineering", precision: p }) : mode === "fixed" ? m.format(v, { notation: "fixed", precision: p }) : mode === "sig" ? m.format(v, { precision: p }) : m.format(v, { precision: 5 })); }
     if (m.isComplex(v)) return m.format(v, { precision: 8 }).replace(/-/g, "−");
     if (m.isFraction(v)) return m.format(v, { fraction: "ratio" });
     if (m.isMatrix(v) || Array.isArray(v)) return m.format(v, { precision: 6 });
@@ -314,7 +328,17 @@ export function analyze(line) {
   if (/^=/.test(s)) return { kind: "cont", s, expr: s.slice(1).trim() };
   if ((m = /^d\/d([a-zA-Z])\s*(.+)$/.exec(s))) return { kind: "deriv", s, v: m[1], expr: m[2].trim() };
   if ((m = /^solve\s*(?:for\s+([a-zA-Z]\w*)\s*[:,]?)?\s*(.+)$/i.exec(s))) return { kind: "solve", s, v: m[1] || null, body: m[2] };
-  if ((m = /^simplify\s*(.+)$/i.exec(s)) && !/^\(/.test(m[1])) return { kind: "simplify", s, expr: m[1] };
+  if ((m = /^(simplify|expand|factor)\s*(.+)$/i.exec(s)) && !/^\(/.test(m[2])) return { kind: m[1].toLowerCase(), s, expr: m[2] };
+  if ((m = /^(?:lim|limit)\s*_?\s*\(?\s*([a-zA-Z])\s*(?:->|→|to)\s*([^)\s]+)\s*\)?\s+(.+)$/.exec(s))) return { kind: "limit", s, v: m[1], at: m[2], expr: m[3] };
+  const top = topCall(s);
+  if (top && top.name === "integral" && top.args.length >= 2) {
+    const [f, a2, a3, a4] = top.args;
+    if (top.args.length === 2) return { kind: "integral", s, expr: f, v: a2.trim() };
+    if (top.args.length === 3) return { kind: "integral", s, expr: f, v: "x", a: a2, b: a3 };
+    return { kind: "integral", s, expr: f, v: a2.trim(), a: a3, b: a4 };
+  }
+  if (top && top.name === "limit" && top.args.length === 3) return { kind: "limit", s, expr: top.args[0], v: top.args[1].trim(), at: top.args[2] };
+  if (top && top.name === "derivative" && top.args.length === 2) return { kind: "deriv", s, expr: top.args[0], v: top.args[1].trim() };
   const rel = splitRelation(s);
   if (!rel) return { kind: "expr", s, expr: s };
   if (rel.op === "=") {
@@ -325,8 +349,29 @@ export function analyze(line) {
   }
   return { kind: "ineq", s, lhs: rel.lhs, rhs: rel.rhs, op: rel.op };
 }
+// "name(a, b, c)" covering the whole line --> { name, args }
+function topCall(s) {
+  const m = /^([a-zA-Z]\w*)\s*\(/.exec(s); if (!m) return null;
+  let depth = 0;
+  for (let i = m[0].length - 1; i < s.length; i++) { const c = s[i]; if ("([{".includes(c)) depth++; else if (")]}".includes(c)) { depth--; if (!depth) { if (s.slice(i + 1).trim()) return null; return { name: m[1], args: topLevelSplit(s.slice(m[0].length, i), [","]) }; } } }
+  return null;
+}
+// user functions defined so far (f(x) = …), per evaluation --> the algebra engine inlines them
+const DEFS = new WeakMap();
+const defsOf = scope => { let d = DEFS.get(scope); if (!d) DEFS.set(scope, d = new Map()); return d; };
+const symShow = sx => pretty(CAS.str(sx)).replace(/\blog\(/g, "ln(").replace(/\blog10\(/g, "log(").replace(/(\d)·(?=[a-zA-Zπ√(])/g, "$1").replace(/([a-zA-Z²³)])·(?=[a-zA-Z√])/g, "$1 ").replace(/√\((\w+)\)/g, "√$1").replace(/ - /g, " − ");
+const showSols = (v, sols) => sols.length ? sols.map(x => `${v} = ${FMT.mode === "auto" || FMT.mode === "exact" ? symShow(CAS.simplifyStr(x)) : fmtNum(numOf(x))}`).join(", ") : "no real solution";
+const numOf = x => { try { const r = M().evaluate(String(x)); return typeof r === "number" ? r : NaN; } catch (_) { return NaN; } };
 const roundv = x => typeof x === "number" ? (Math.abs(x - Math.round(x)) < 1e-9 ? Math.round(x) : x) : x;
 function solveLine(eq, v, scope) {
+  const vars0 = [...new Set([...freeSymbols(eq.lhs, scope), ...freeSymbols(eq.rhs, scope)])];
+  const t0 = v || (vars0.length === 1 ? vars0[0] : null);
+  if (t0) {
+    try {
+      const r = CAS.solveSteps(eq.lhs, eq.rhs, t0, defsOf(scope), scope);
+      if (r.ok) return { show: r.sols.length ? showSols(t0, r.sols) : (r.always ? "true for every " + t0 : "no real solution"), tex: r.sols.length && (FMT.mode === "auto" || FMT.mode === "exact") ? r.sols.map(x => `${t0}=${CAS.tex(CAS.simplifyStr(x))}`).join(",\\ ") : null, cls: r.sols.length ? "val" : "note", steps: r.steps, v: t0, roots: r.sols.map(numOf), sym: r.sols.length === 1 ? `${t0}_1 = ${CAS.str(CAS.simplifyStr(r.sols[0]))}` : null };
+    } catch (_) {}
+  }
   const vars = [...new Set([...freeSymbols(eq.lhs, scope), ...freeSymbols(eq.rhs, scope)])];
   const target = v || (vars.length === 1 ? vars[0] : vars.includes("x") ? "x" : null);
   if (!target) return { show: vars.length ? "two or more unknowns: try Graph" : "", cls: "note" };
@@ -336,11 +381,13 @@ function solveLine(eq, v, scope) {
 }
 export function evalBlock(lines, scope, opts = {}) {
   install();
-  const m = M(), out = [];
+  const m = M(), out = [], defs = defsOf(scope);
+  const baseFmt = Object.assign({ mode: "auto", digits: 4 }, opts.fmt || {});
   let prev = null; // previous meaningful line, used for the step checks
   const eqLines = [];
   for (let i = 0; i < lines.length; i++) {
     const a = analyze(lines[i]); let r = { show: "", cls: "" };
+    FMT = Object.assign({}, baseFmt, (opts.rowFmt && opts.rowFmt[i]) || {});
     try {
       switch (a.kind) {
         case "empty": prev = null; break;
@@ -358,18 +405,44 @@ export function evalBlock(lines, scope, opts = {}) {
           const v = m.evaluate(`${a.name} = ${a.rhs}`, scope);
           r = { show: fmt(v), cls: "val" }; prev = null; break;
         }
-        case "func": { m.evaluate(`${a.lhs} = ${a.rhs}`, scope); r = { show: "defined", cls: "note" }; prev = null; break; }
-        case "deriv": {
-          const d = m.simplify(m.derivative(a.expr, a.v));
-          r = { show: `= ${fmt(d)}`, cls: "val" }; prev = null; break;
+        case "func": {
+          // F(x) = ∫ f dx  or  g(x) = d/dx f --> define the function as the worked out result
+          const inner = analyze(a.rhs); let rhs = a.rhs, r0 = null;
+          if (inner.kind === "integral" && inner.a == null) { const I = CAS.integrate(inner.expr, inner.v, null, null, defs, scope); if (I.ok) { rhs = I.result; r0 = { show: `${a.lhs} = ${symShow(I.result)} (+C)`, cls: "val", steps: I.steps }; } else r0 = { show: "no antiderivative found", cls: "note", steps: I.steps }; }
+          else if (inner.kind === "deriv") { const D = CAS.differentiate(inner.expr, inner.v, defs); rhs = D.result; r0 = { show: `${a.lhs} = ${symShow(D.result)}`, cls: "val", steps: D.steps }; }
+          m.evaluate(`${a.lhs} = ${rhs}`, scope); defs.set(a.name, { params: a.params, body: rhs });
+          r = r0 || { show: "defined", cls: "note" }; prev = null; break;
         }
-        case "simplify": { r = { show: `= ${fmt(m.simplify(a.expr, scope))}`, cls: "val" }; prev = null; break; }
+        case "deriv": {
+          const D = CAS.differentiate(a.expr, a.v, defs);
+          r = { show: `= ${symShow(D.result)}`, tex: "=" + D.tex, cls: "val", steps: D.steps, sym: `D(${a.v}) = ${D.result}` }; prev = null; break;
+        }
+        case "integral": {
+          if (a.a == null) {
+            const I = CAS.integrate(a.expr, a.v, null, null, defs, scope);
+            r = I.ok ? { show: `= ${symShow(I.result)} + C`, tex: "=" + I.tex + "+C", cls: "val", steps: I.steps, sym: `F(${a.v}) = ${I.result}` } : { show: "no antiderivative found", cls: "note", steps: I.steps };
+          } else {
+            const I = CAS.integrate(a.expr, a.v, a.a, a.b, defs, scope);
+            r = I.ok ? { show: `${I.numeric ? "≈" : "="} ${fmtNum(I.value)}`, cls: "val", steps: I.steps, value: I.value } : { show: "diverges / undefined", cls: "note", steps: I.steps };
+          }
+          prev = null; break;
+        }
+        case "limit": {
+          const L = CAS.limitSteps(a.expr, a.v, a.at === "Infinity" || a.at === "inf" ? Infinity : a.at === "-Infinity" ? -Infinity : a.at, defs, scope);
+          r = L.ok ? { show: `= ${fmtNum(L.value)}`, cls: "val", steps: L.steps, value: L.value } : { show: "the limit doesn't exist", cls: "note", steps: L.steps };
+          prev = null; break;
+        }
+        case "simplify": case "expand": case "factor": {
+          const R = CAS.rewriteSteps(a.kind, a.expr, null, defs);
+          r = { show: `= ${symShow(R.result)}`, tex: "=" + R.tex, cls: "val", steps: R.steps, sym: R.result }; prev = null; break;
+        }
         case "solve": {
           const parts = topLevelSplit(a.body, [","]).map(p => splitRelation(p.trim())).filter(Boolean);
           if (parts.length >= 2) {
             const vars = [...new Set(parts.flatMap(p => [...freeSymbols(p.lhs, scope), ...freeSymbols(p.rhs, scope)]))].sort();
-            const sol = vars.length === parts.length && solveSystem(parts, vars, scope);
-            r = sol ? { show: sol.map(([v, x]) => `${v} = ${fmtNum(roundv(x))}`).join(", "), cls: "val" } : { show: "couldn't solve this system", cls: "note" };
+            const st = vars.length === parts.length && CAS.solveSystemSteps(parts, vars, scope);
+            const sol = st ? st.sols : vars.length === parts.length && solveSystem(parts, vars, scope);
+            r = sol ? { show: sol.map(([v, x]) => `${v} = ${fmtNum(roundv(x))}`).join(", "), cls: "val", steps: st ? st.steps : null } : { show: "couldn't solve this system", cls: "note" };
           } else if (parts.length === 1) r = solveLine(parts[0], a.v, scope);
           else r = solveLine({ lhs: a.body, rhs: "0" }, a.v, scope);
           prev = null; break;
@@ -419,8 +492,8 @@ export function evalBlock(lines, scope, opts = {}) {
     const vars = [...new Set(eqLines.flatMap(e => [...freeSymbols(e.lhs, scope), ...freeSymbols(e.rhs, scope)]))].sort();
     const allSteps = out.every(o => o.cls !== "ok" && o.cls !== "bad");
     if (allSteps && vars.length === eqLines.length) {
-      const sol = solveSystem(eqLines, vars, scope);
-      if (sol) { const last = lines.map((l, i) => [l, i]).filter(([l]) => l.trim()).pop()[1]; out[last] = { show: sol.map(([v, x]) => `${v} = ${fmtNum(roundv(x))}`).join(", "), cls: "val" }; }
+      const st = CAS.solveSystemSteps(eqLines, vars, scope), sol = st ? st.sols : solveSystem(eqLines, vars, scope);
+      if (sol) { const last = lines.map((l, i) => [l, i]).filter(([l]) => l.trim()).pop()[1]; FMT = baseFmt; out[last] = { show: sol.map(([v, x]) => `${v} = ${fmtNum(roundv(x))}`).join(", "), cls: "val", steps: st ? st.steps : null }; }
     }
   }
   return out;
@@ -430,7 +503,8 @@ export function evalAll(blocks) {
   if (!ready()) return new Map();
   install();
   const scope = new Map(), res = new Map();
-  for (const b of blocks) res.set(b.id, evalBlock(b.lines, scope, { check: b.check !== false }));
+  for (const b of blocks) res.set(b.id, evalBlock(b.lines, scope, { check: b.check !== false, fmt: b.fmt, rowFmt: b.rowFmt }));
+  FMT = { mode: "auto", digits: 4 };
   return { res, scope };
 }
 
