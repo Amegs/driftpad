@@ -104,7 +104,7 @@ export function recognize(P) {
   const uv = pts.map(([x, y]) => [(x - mx) * ca + (y - my) * sa, -(x - mx) * sa + (y - my) * ca]);
   const us = uv.map(p => p[0]), vs = uv.map(p => p[1]);
   const umin = Math.min(...us), umax = Math.max(...us), L = umax - umin, amp = Math.max(...vs) - Math.min(...vs);
-  if (L < 50) return null;
+  if (L < 110) return null;
   const turns = (arr, thr) => { let n = 0, dir = 0, last = arr[0]; for (const v of arr) { if (v - last > thr) { if (dir < 0) n++; dir = 1; last = v; } else if (last - v > thr) { if (dir > 0) n++; dir = -1; last = v; } } return n; };
   const vTurns = turns(vs, Math.max(amp * 0.4, L * 0.02)), uTurns = turns(us, L * 0.035);
   const end = u => [mx + u * ca, my + u * sa];

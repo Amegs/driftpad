@@ -743,9 +743,10 @@ function blobsUsed() {
   for (const p of S.pages) if (p.blob) s.add(p.blob);
   return [...s];
 }
-async function saveNow() {
+async function saveNow(force) {
   if (savingNow) await savingNow;
   if (!node || !S.dirty) return;
+  if (!force && (action || gesture) && isOpen && document.visibilityState === "visible") { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 700); return; }
   S.dirty = false;
   const content = { id: node.id, v: 2, items: S.list.map(serItem), pages: S.pages.map(serPage), layers: S.layers.map(l => Object.assign({}, l)), bg: Object.assign({}, S.bg), marks: S.marks, hw: S.hw, pdfText: S.pdfText, blobs: blobsUsed() };
   try { node.text = textIndex(); } catch (_) {}
@@ -763,7 +764,7 @@ async function saveNow() {
 }
 function setSaveStatus(t) { const s = $("#eSave"); if (s) s.textContent = t; }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && isOpen) { commitText(); saveNow(); } });
-window.addEventListener("pagehide", () => { if (isOpen) saveNow(); });
+window.addEventListener("pagehide", () => { if (isOpen) saveNow(true); });
 
 // ---------- input ----------
 let action = null, gesture = null, tap = null, inertia = null, cursor = null;
@@ -866,7 +867,7 @@ function armSnap() {
   clearTimeout(snapTimer);
   if (!prefs.snap || !action || action.kind !== "draw" || action.ruler || action.protSnap) return;
   const a = action;
-  snapTimer = setTimeout(() => { if (action === a && a.kind === "draw") trySnap(a); }, 480);
+  snapTimer = setTimeout(() => { if (action === a && a.kind === "draw") trySnap(a); }, 650);
 }
 function trySnap(a) {
   if (a.pts.length < 12) return;
@@ -1168,7 +1169,8 @@ function startInertia(v) {
 function startPan(e) { action = { kind: "pan", pointerId: e.pointerId, pointerType: e.pointerType, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, moved: false, samples: [{ x: e.clientX, y: e.clientY, t: performance.now() }] }; }
 
 // two/three finger tap undo --> off by default once a Pencil is used (palms were triggering it), and stricter when it's on
-let lastPenHover = 0;
+let lastPenHover = 0, penPos = null;
+const nearPen = (x, y) => !penPos || Math.hypot(x - penPos.x, y - penPos.y) < 340;
 const tapUndoOn = () => prefs.tapUndo === "on" || (prefs.tapUndo !== "off" && !penSeen);
 function deliberateTap(t) {
   if (performance.now() - Math.max(penBusyUntil, lastPenHover) < 1500) return false;     // Pencil was just in use --> ignore
@@ -1179,6 +1181,14 @@ function deliberateTap(t) {
 }
 function onDown(e) {
   if (!isOpen) return;
+  // first finger of a new touch --> nothing else can be on the screen, so throw away anything left over
+  // from touches whose "lift" event iPadOS never sent (that used to block panning until the file was reopened)
+  if (e.pointerType === "touch" && e.isPrimary) {
+    touches.clear(); gesture = null; tap = null; rulerG = null;
+    if (action && action.pointerType === "touch") { if (action.kind === "draw") finishAction(); else action = null; }
+  }
+  // a Pencil stroke that stopped getting events a while ago is over, even if its lift got lost
+  if (action && action.pointerType === "pen" && e.pointerType !== "pen" && performance.now() - (action.lastT || action.t0) > 900) finishAction();
   const hadText = !!editing || !!mathEd; if (editing) commitText(); if (mathEd) closeMath();
   closeMenu(); closePopovers(); inertia = null;
   if (e.pointerType === "pen") {
@@ -1189,10 +1199,12 @@ function onDown(e) {
   try { cv.setPointerCapture(e.pointerId); } catch (_) {}
   if (e.pointerType === "touch") {
     const tnow = performance.now();
-    if (tnow < penBusyUntil || (action && action.pointerType === "pen")) return;
-    // palm rejection --> ignore big contact patches, or touches while the Pencil is hovering / was just used nearby
-    if ((e.width >= 44 || e.height >= 44) && penSeen) return;
-    if (tnow - lastPenHover < 500) return;
+    if (action && action.pointerType === "pen") return;
+    // palm rejection --> a palm is a big contact patch, or a touch right next to where the Pencil is / just was.
+    // A finger somewhere else on the screen still pans, even with the Pencil in your hand
+    const size = Math.max(e.width || 0, e.height || 0), recentPen = tnow < penBusyUntil || tnow - lastPenHover < 400;
+    if (penSeen && (size >= 80 || (size >= 56 && recentPen))) return;
+    if (recentPen && nearPen(e.clientX, e.clientY)) return;
     if (rulerG || (!gesture && !touches.size && guideAt(e.clientX, e.clientY))) { rulerTouchDown(e); return; }
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const now = performance.now();
@@ -1217,7 +1229,8 @@ function onDown(e) {
 }
 function onMove(e) {
   if (!isOpen) return;
-  if (e.pointerType === "pen" && e.buttons === 0) lastPenHover = performance.now();
+  if (e.pointerType === "pen") { penPos = { x: e.clientX, y: e.clientY }; if (e.buttons === 0) lastPenHover = performance.now(); }
+  if (action && e.pointerId === action.pointerId) action.lastT = performance.now();
   if (e.pointerType !== "touch") { cursor = { x: e.clientX, y: e.clientY, pen: e.pointerType === "pen" && e.buttons === 0 }; if (prefs.tool === "eraser" || cursor.pen || (action && action.protSnap)) invalidateOverlay(); }
   if (rulerG && rulerG.pts.has(e.pointerId)) { rulerTouchMove(e); return; }
   if (e.pointerType === "touch" && touches.has(e.pointerId)) {
@@ -1238,7 +1251,7 @@ function onMove(e) {
 }
 function onUp(e, cancelled) {
   if (!isOpen) return;
-  if (e.pointerType === "pen") penBusyUntil = performance.now() + 600;
+  if (e.pointerType === "pen") { penBusyUntil = performance.now() + 600; penPos = { x: e.clientX, y: e.clientY }; }
   if (rulerG && rulerG.pts.has(e.pointerId)) { rulerTouchUp(e); return; }
   if (e.pointerType === "touch" && touches.has(e.pointerId)) {
     touches.delete(e.pointerId);
@@ -3452,6 +3465,7 @@ function bindOnce() {
   cv.addEventListener("pointermove", onMove);
   cv.addEventListener("pointerup", e => onUp(e, false));
   cv.addEventListener("pointercancel", e => onUp(e, true));
+  cv.addEventListener("lostpointercapture", e => { if (touches.has(e.pointerId) || (action && action.pointerId === e.pointerId)) onUp(e, true); });
   cv.addEventListener("pointerleave", e => { if (e.pointerType !== "touch") { cursor = null; invalidateOverlay(); } });
   for (const ev of ["touchstart", "touchmove"]) cv.addEventListener(ev, e => e.preventDefault(), { passive: false });
   cv.addEventListener("contextmenu", e => e.preventDefault());
@@ -3548,6 +3562,7 @@ export async function openFile(n, onClose) {
     insertItem(it);
   }
   recomputeMath(true);
+  action = null; gesture = null; tap = null; inertia = null; touches.clear(); rulerG = null; // nothing left over from the last file
   $("#home").hidden = true; $("#editor").hidden = false; isOpen = true;
   document.body.classList.add("editing");
   buildBar(); renderOptions(); updateTitle(); updateUndo(); setSaveStatus("Saved");
@@ -3564,7 +3579,7 @@ export async function openFile(n, onClose) {
 export async function close() {
   if (!isOpen) return;
   commitText(); cancelAction(); closeMath(); closeGraphPanel(); closeMoreTools();
-  clearTimeout(saveTimer); await saveNow();
+  clearTimeout(saveTimer); await saveNow(true);
   isOpen = false;
   await makeThumb();
   pdfm.dropDetails();
