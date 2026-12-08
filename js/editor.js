@@ -1203,8 +1203,8 @@ function onDown(e) {
     // palm rejection --> a palm is a big contact patch, or a touch right next to where the Pencil is / just was.
     // A finger somewhere else on the screen still pans, even with the Pencil in your hand
     const size = Math.max(e.width || 0, e.height || 0), recentPen = tnow < penBusyUntil || tnow - lastPenHover < 400;
-    if (penSeen && (size >= 80 || (size >= 56 && recentPen))) return;
-    if (recentPen && nearPen(e.clientX, e.clientY)) return;
+    // fingertip pads are big contacts too (pinching with them used to fail), so size only counts while the Pencil is in use
+    if (penSeen && (size >= 160 || (recentPen && (size >= 56 || nearPen(e.clientX, e.clientY))))) return;
     if (rulerG || (!gesture && !touches.size && guideAt(e.clientX, e.clientY))) { rulerTouchDown(e); return; }
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const now = performance.now();
