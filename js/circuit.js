@@ -3,12 +3,42 @@
 export const PARTS = [
   ["wire", "Wire", ""], ["resistor", "Resistor", "R"], ["capacitor", "Capacitor", "C"], ["inductor", "Inductor", "L"],
   ["vsource", "DC voltage source", "V"], ["acsource", "AC source", "V"], ["isource", "Current source", "I"], ["battery", "Battery", "B"],
-  ["diode", "Diode", "D"], ["led", "LED", "D"], ["switch", "Switch", "S"], ["ground", "Ground", ""]
+  ["diode", "Diode", "D"], ["led", "LED", "D"], ["switch", "Switch", "S"], ["ground", "Ground", ""],
+  ["input", "Logic input (A, B…)", ""], ["and", "AND gate", ""], ["or", "OR gate", ""], ["not", "NOT gate", ""], ["nand", "NAND gate", ""],
+  ["nor", "NOR gate", ""], ["xor", "XOR gate", ""], ["xnor", "XNOR gate", ""], ["output", "Logic output (Y)", ""]
 ];
+export const GATES = ["and", "or", "not", "nand", "nor", "xor", "xnor"];
+export const LOGIC = [...GATES, "input", "output"];
+export const UNIT = { resistor: "Ω", capacitor: "F", inductor: "H", vsource: "V", acsource: "V", battery: "V", isource: "A" };
+// gate size along a part of length L --> body width, height and the input spacing
+const gateDims = L => { const bw = Math.min(L * 0.55, 46), bh = bw * 0.82; return { bw, bh, b0: (L - bw) / 2, s: bh * 0.3 }; };
+// connection points of a part in its own coordinates --> what wires snap to and what the solvers join up
+export function ports(it) {
+  const P = it.pts;
+  if (it.kind === "wire") return [{ x: P[0], y: P[1], role: "end" }, { x: P[P.length - 2], y: P[P.length - 1], role: "end" }];
+  const [x1, y1, x2, y2] = P, L = Math.hypot(x2 - x1, y2 - y1) || 1, ux = (x2 - x1) / L, uy = (y2 - y1) / L;
+  const at = (t, o) => ({ x: x1 + ux * t - uy * o, y: y1 + uy * t + ux * o });
+  if (GATES.includes(it.kind)) {
+    const { s: sp } = gateDims(L);
+    const ins = it.kind === "not" ? [at(0, 0)] : [at(0, -sp), at(0, sp)];
+    return [...ins.map((p, i) => Object.assign(p, { role: "in", i })), Object.assign(at(L, 0), { role: "out" })];
+  }
+  if (it.kind === "input") return [Object.assign(at(L, 0), { role: "src" })];
+  if (it.kind === "output") return [Object.assign(at(0, 0), { role: "sink" })];
+  if (it.kind === "ground") return [Object.assign(at(0, 0), { role: "a" })];
+  return [Object.assign(at(0, 0), { role: "a" }), Object.assign(at(L, 0), { role: "b" })];
+}
+export function valueText(it) {
+  if (it.value == null || !UNIT[it.kind]) return "";
+  const a = Math.abs(it.value), ps = [[1e9, "G"], [1e6, "M"], [1e3, "k"], [1, ""], [1e-3, "m"], [1e-6, "µ"], [1e-9, "n"], [1e-12, "p"]];
+  const [k, p] = ps.find(([k]) => a >= k * 0.9995) || ps[ps.length - 1];
+  return `${+(it.value / k).toPrecision(4)} ${p}${UNIT[it.kind]}`;
+}
 export const prefixOf = kind => (PARTS.find(p => p[0] === kind) || [0, 0, ""])[2];
 
 // Draw an item whose pts are [x1, y1, x2, y2] (or a 3 point wire) in local coordinates
-export function draw(c, it, col) {
+export function draw(c, it0, col) {
+  let it = it0;
   const P = it.pts, sw = it.sw || 2;
   c.strokeStyle = col; c.fillStyle = col; c.lineWidth = sw; c.lineCap = c.lineJoin = "round";
   if (it.kind === "wire") {
@@ -21,7 +51,10 @@ export function draw(c, it, col) {
   const body = Math.min(L * 0.62, 48), b0 = (L - body) / 2, b1 = b0 + body, mid = L / 2;
   const lead = (a, b) => { c.beginPath(); c.moveTo(a, 0); c.lineTo(b, 0); c.stroke(); };
   const path = pts => { c.beginPath(); pts.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.stroke(); };
+  if (GATES.includes(it.kind)) { drawGate(c, it.kind, L, sw, lead, path); }
   switch (it.kind) {
+    case "input": { c.beginPath(); c.arc(0, 0, sw * 1.8, 0, Math.PI * 2); c.fill(); lead(0, L); break; }
+    case "output": { lead(0, L - 7); path([[L - 9, -5], [L - 2, 0], [L - 9, 5]]); break; }
     case "resistor": {
       lead(0, b0); lead(b1, L);
       const n = 6, pts = [[b0, 0]];
@@ -70,24 +103,53 @@ export function draw(c, it, col) {
     }
   }
   c.restore();
+  const vt = valueText(it), labelText = [it.label, vt].filter(Boolean).join(" ");
+  if (it.kind === "input" || it.kind === "output") {
+    // logic terminals --> the name sits at the free end
+    if (it.label) { const ex = it.kind === "input" ? x1 : x2, ey = it.kind === "input" ? y1 : y2, d = it.kind === "input" ? -14 : 14; c.font = `700 14px -apple-system, "SF Pro Text", "Segoe UI", sans-serif`; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(it.label, ex + Math.cos(ang) * d, ey + Math.sin(ang) * d); }
+    return;
+  }
+  if (it.result) {
+    const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, nx = -Math.sin(ang), ny = Math.cos(ang), off = 26;
+    let lx = mx + nx * off, ly = my + ny * off;
+    if (ly < my) { lx = mx - nx * off; ly = my - ny * off; } // results go below, the label goes above
+    c.save(); c.font = `600 11.5px -apple-system, "SF Pro Text", "Segoe UI", sans-serif`; c.textAlign = lx > mx + 1 ? "left" : lx < mx - 1 ? "right" : "center"; c.textBaseline = "middle"; c.fillStyle = "#2F7DE8"; c.fillText(it.result, lx, ly); c.restore();
+  }
+  if (labelText) it = Object.assign({}, it, { label: labelText });
   if (it.label) {
     const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, nx = -Math.sin(ang), ny = Math.cos(ang), off = 24;
     let lx = mx - nx * off, ly = my - ny * off;
     if (ly > my) { lx = mx + nx * off; ly = my + ny * off; } // keep labels above or to the side
-    c.font = `600 13px -apple-system, "SF Pro Text", "Segoe UI", sans-serif`; c.textAlign = "center"; c.textBaseline = "middle";
+    c.font = `600 13px -apple-system, "SF Pro Text", "Segoe UI", sans-serif`; c.textAlign = lx > mx + 1 ? "left" : lx < mx - 1 ? "right" : "center"; c.textBaseline = "middle"; // beside a vertical part --> text grows away from it
     c.fillText(it.label, lx, ly);
   }
+}
+function drawGate(c, kind, L, sw, lead, path) {
+  const { bw, bh, b0, s: sp } = gateDims(L), b1 = b0 + bw, orish = ["or", "nor", "xor", "xnor"].includes(kind), bub = ["nand", "nor", "xnor", "not"].includes(kind) ? 3.6 : 0;
+  // inputs
+  const inX = orish ? b0 + bw * 0.1 : b0;
+  if (kind === "not") lead(0, b0); else { path([[0, -sp], [inX, -sp]]); path([[0, sp], [inX, sp]]); }
+  c.beginPath();
+  let tip;
+  if (kind === "and" || kind === "nand") { const r = bh / 2; c.moveTo(b0, -r); c.lineTo(b1 - r, -r); c.arc(b1 - r, 0, r, -Math.PI / 2, Math.PI / 2); c.lineTo(b0, r); c.closePath(); tip = b1; }
+  else if (orish) { c.moveTo(b0, -bh / 2); c.quadraticCurveTo(b0 + bw * 0.62, -bh / 2, b1, 0); c.quadraticCurveTo(b0 + bw * 0.62, bh / 2, b0, bh / 2); c.quadraticCurveTo(b0 + bw * 0.26, 0, b0, -bh / 2); tip = b1; }
+  else { c.moveTo(b0, -bh / 2); c.lineTo(b1 - bub * 2, 0); c.lineTo(b0, bh / 2); c.closePath(); tip = b1 - bub * 2; }
+  c.stroke();
+  if (kind === "xor" || kind === "xnor") { c.beginPath(); c.moveTo(b0 - 6, -bh / 2); c.quadraticCurveTo(b0 - 6 + bw * 0.26, 0, b0 - 6, bh / 2); c.stroke(); }
+  if (bub) { c.beginPath(); c.arc(tip + bub, 0, bub, 0, Math.PI * 2); c.stroke(); tip += bub * 2; }
+  lead(tip, L);
 }
 export function bounds(it) {
   const P = it.pts; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (let i = 0; i < P.length; i += 2) { x0 = Math.min(x0, P[i]); x1 = Math.max(x1, P[i]); y0 = Math.min(y0, P[i + 1]); y1 = Math.max(y1, P[i + 1]); }
-  const pad = (it.label ? 34 : 18) + (it.kind === "ground" ? 14 : 0);
+  const pad = (it.label || it.value != null ? 34 : 18) + (it.kind === "ground" ? 14 : 0) + (it.result ? 22 : 0) + (GATES.includes(it.kind) ? 24 : 0) + (it.kind === "input" || it.kind === "output" ? 18 : 0);
   return { x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad };
 }
 
 // Small preview icons for the toolbar (inline SVG, trusted constants only)
 export function previewSVG(kind) {
   const it = kind === "wire" ? { kind, pts: [3, 8, 16, 8, 16, 20], sw: 1.6 } : { kind, pts: [2, 12, kind === "ground" ? 14 : 30, 12], sw: 1.6 };
+  if (GATES.includes(kind)) it.pts = [1, 12, 31, 12];
   const cv = document.createElement("canvas"); cv.width = 64; cv.height = 48;
   const c = cv.getContext("2d"); c.scale(2, 2);
   draw(c, it, getComputedStyle(document.documentElement).getPropertyValue("--fg").trim() || "#16181D");

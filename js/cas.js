@@ -89,7 +89,7 @@ function sciStr(x, d, eng) {
   if (!eng && Math.abs(+ms) >= 10) { e++; m = x / Math.pow(10, e); ms = m.toFixed(Math.max(0, d - 1)); }
   return minus(ms) + " × 10" + [...String(e)].map(c => SUPS[c]).join("");
 }
-export const FORMATS = [["auto", "Auto"], ["exact", "Exact"], ["decimal", "Decimal"], ["fixed", "Rounded"], ["sig", "Significant figures"], ["sci", "Scientific"], ["eng", "Engineering"], ["frac", "Fraction"], ["mixed", "Mixed number"]];
+export const FORMATS = [["auto", "Auto"], ["exact", "Exact"], ["decimal", "Decimal"], ["fixed", "Rounded"], ["sig", "Significant figures"], ["sci", "Scientific"], ["eng", "Engineering"], ["frac", "Fraction"], ["mixed", "Mixed number"], ["bin", "Binary"], ["hex", "Hexadecimal"], ["oct", "Octal"]];
 export function formatNumber(x, f = {}) {
   const mode = f.mode || "auto", d = Math.max(1, Math.min(12, f.digits == null ? 4 : f.digits));
   if (Number.isNaN(x)) return "undefined";
@@ -103,6 +103,11 @@ export function formatNumber(x, f = {}) {
     case "sig": { const ax = Math.abs(x); if (ax !== 0 && (ax >= 1e15 || ax < 1e-4)) return sciStr(x, d); const r = Number(x.toPrecision(d)), dig = Math.max(0, d - 1 - Math.floor(Math.log10(Math.abs(r) || 1))); return minus(r.toFixed(Math.min(dig, 14))); }
     case "sci": return sciStr(x, d);
     case "eng": return sciStr(x, d, true);
+    case "bin": case "hex": case "oct": {
+      if (!Number.isInteger(Math.round(x * 1e9) / 1e9) || Math.abs(x) > 2 ** 52) return decimal(x, 10);
+      const b = { bin: 2, hex: 16, oct: 8 }[mode], n = Math.round(x), t = Math.abs(n).toString(b).toUpperCase();
+      return (n < 0 ? "−" : "") + { bin: "0b", hex: "0x", oct: "0o" }[mode] + (b === 2 ? t.replace(/\B(?=(\d{4})+(?!\d))/g, " ") : t);
+    }
     case "frac": { const fr = toFrac(x, 10000); return fr ? minus(fracStr(fr)) : decimal(x, 10); }
     case "mixed": { const fr = toFrac(x, 10000); if (!fr) return decimal(x, 10); const [n, dd] = fr; if (dd === 1 || Math.abs(n) < dd) return minus(fracStr(fr)); const w = Math.trunc(n / dd), r = Math.abs(n % dd); return minus(`${w} ${r}/${dd}`); }
     default: {
@@ -392,7 +397,7 @@ function polyDiv(N, D) {
   }
   return { q, r: trimP(N.length ? N : [0]) };
 }
-function realPolyRoots(p) {
+export function realPolyRoots(p) {
   p = trimP(p); const n = deg(p); if (n < 1) return [];
   if (n === 1) return [-p[0] / p[1]];
   if (n === 2) { const [c, b, a] = p, D = b * b - 4 * a * c; if (D < -1e-12) return []; if (Math.abs(D) < 1e-12) return [-b / (2 * a)]; const s = Math.sqrt(D); return [(-b - s) / (2 * a), (-b + s) / (2 * a)].sort((x, y) => x - y); }

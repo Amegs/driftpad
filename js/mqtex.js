@@ -36,7 +36,7 @@ export function latexToText(src) {
   const flush = () => {
     if (!letters) return;
     const before = out.trimEnd();
-    if (isUnitWord(letters) && /[\d)\s]$/.test(before || " ")) add(" " + letters + " ");
+    if (/^(to|in)$/.test(letters) || (isUnitWord(letters) && /[\d)\s]$/.test(before || " "))) add(" " + letters + " ");
     else add(" " + letters.split("").join(" ") + " ");
     letters = "";
   };
@@ -127,7 +127,8 @@ export function latexToText(src) {
   let t = out.replace(/\s+_/g, "_").replace(/\s+/g, " ").replace(/\s*([()\[\],^*/=<>+])\s*/g, "$1").replace(/(\w) (?=\()/g, "$1").trim();
   t = t.replace(/\b(sin|cos|tan|sec|csc|cot|arcsin|arccos|arctan|sinh|cosh|tanh|ln|log|exp)\s+(?=[a-zA-Z0-9])/g, "$1 ");
   t = t.replace(/\bd\/d([a-zA-Z])(?=\S)/g, "d/d$1 ");
-  t = t.replace(/^(solve|simplify|expand|factor)(?=\S)/, "$1 ");
+  t = t.replace(/^(solve|simplify|expand|factor|truth|kmap|logic)(?=\S)/, "$1 ");
+  t = t.replace(/\b0\s*([bxo])\s*([0-9a-fA-F](?:\s*[0-9a-fA-F])*)/g, (m, p, d) => "0" + p + d.replace(/\s+/g, ""));
   // math.js reads "2 x" fine, but letters glued to brackets like "x(" would look like a function call --> make the product explicit
   t = t.replace(/\b([a-zA-Z])\(/g, (m, l, off) => { const before = t.slice(0, off); return /[a-zA-Z_]$/.test(before) || "fghkFGHDPQ".includes(l) ? m : `${l}*(`; });
   t = t.replace(/\)\(/g, ")*(");

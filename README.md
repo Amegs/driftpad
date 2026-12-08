@@ -50,6 +50,27 @@ and Sideloadly installs it from your Windows PC.
 - **Why ✗?** Wrong steps get an offline explanation: sign slips, terms moved across the = without flipping, factors, lost or extra solutions.
 - **AI tutor (optional):** Ask tutor in a math block sends that block to an AI service using your own key (a free Google AI Studio key, or any OpenAI-style service). Set it up under ••• → AI tutor. The key stays on the device.
 
+## Computer engineering tools
+- **Matrices:** `rref([1,2,3;4,5,6])`, `det(A)`, `inv(A)`, `eig(A)` with every row operation shown as a step (eigenvectors too).
+- **Number bases:** `45 to bin`, `0xFF to dec`, `hex(255)`, `twos(-5, 8)` (two's complement both ways), `AND/OR/XOR/NAND/NOR/XNOR(a, b)`,
+  `NOT(a, bits)`, `shl/shr(a, n)`, with division tables and bit-by-bit columns. Any whole-number answer can also be shown as Binary, Hex or Octal.
+- **Logic:** `truth A'B + AB` or `kmap m(0,1,2,5,6,7)` → truth table, Karnaugh map, and the simplified expression (Y = …).
+  The circuit tool has AND, OR, NOT, NAND, NOR, XOR, XNOR gates plus logic inputs (A, B…) and outputs (Y). Lasso a gate drawing → **Truth table**.
+- **Circuit solver:** draw resistors, sources, wires and a ground, lasso them → **Solve**. Enter values once (4.7k, 9, 2m…), and it
+  finds the nodes, writes KCL and solves for every voltage, current and power, with steps. **Show on drawing** writes the results next to each part.
+  Parts snap to each other's connection points, so circuits join up.
+- **Handwritten math:** write an equation with the Pencil, lasso it → **To math**. It turns into a math block with the steps open.
+  Free reading (Google's recognizer plus Driftpad working out powers and fractions from where you wrote them), or your AI key for harder ones.
+
+## Lectures
+- **Record audio:** the microphone button next to the title records the lecture. Everything you write while recording is linked to that moment.
+  ▶ lists the recordings: playback fades in your ink as it was written, and tapping a stroke with your finger jumps the audio there.
+  Recordings are saved with the notebook (and in backups / sync); they can be renamed, saved as an audio file or deleted.
+
+## Look
+- ••• → Look (or Library → sort button → Appearance): Light, Dark or match the iPad, seven accent colours, and a high contrast mode.
+  More paper colours under ••• → Colour (Sand, Sky, Blush added).
+
 ## Study & organisation
 - **Flashcards:** lasso a question → Flashcard → lasso the answer → Use as answer. Study from the library (cards button, shows how many are due) or ••• → Study flashcards. Spaced repetition (Again / Hard / Good / Easy).
 - **Practice mode:** in a math block, Practice makes a new version of the first line with different numbers; the answer stays hidden until Show answer, and every step you write is checked.
@@ -112,6 +133,7 @@ P pen · H highlighter · E eraser · R shapes · S select · T text · L laser 
 - `js/db.js` – on-device storage
 - `sw.js`, `manifest.webmanifest`, `icons/` – install and offline support
 - `js/share.js` – .driftpad files (export/import)
+- `js/eng.js` – matrices, bases, logic/K-maps, circuit solving; `js/theme.js` – appearance
 - `js/cas.js` – step by step algebra and calculus (derivatives, integrals, limits, equations) + answer formats
 - `js/mathx.js` – math blocks, graphs; `js/mqtex.js` – typed math (MathQuill LaTeX) to plain text and back
 - `vendor/` – pdf.js 3.11.174 and pdf-lib 1.17.1 (Apache-2.0 / MIT), math.js 15.2.0 (Apache-2.0), MathQuill 0.10.1 (MPL-2.0, with the Symbola font) and jQuery 3.7.1 (MIT)

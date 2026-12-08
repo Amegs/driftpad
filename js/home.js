@@ -1,6 +1,7 @@
 // Library = folders, canvases, notebooks and imported PDFs
 import * as db from "./db.js";
 import { $, el, icon, iconBtn, toast, confirmDialog, promptDialog, choiceDialog, modal, menu, pickFile, segmented, shareFiles, safeName, isNative } from "./ui.js";
+import { themeControls } from "./theme.js";
 import * as editor from "./editor.js";
 import * as STUDY from "./study.js";
 import * as SYNC from "./sync.js";
@@ -412,7 +413,9 @@ export function initHome() {
   window.addEventListener("online", () => { if (SYNC.dbx.connected() && !document.body.classList.contains("editing")) doSync(true); });
   $("#hSort").addEventListener("click", e => menu(e.currentTarget, [
     { label: (sort === "recent" ? "✓ " : "") + "Last edited", icon: "sort", action: () => { sort = "recent"; try { localStorage.setItem("dp2:sort", sort); } catch (_) {} render(); } },
-    { label: (sort === "name" ? "✓ " : "") + "Name", icon: "sort", action: () => { sort = "name"; try { localStorage.setItem("dp2:sort", sort); } catch (_) {} render(); } }
+    { label: (sort === "name" ? "✓ " : "") + "Name", icon: "sort", action: () => { sort = "name"; try { localStorage.setItem("dp2:sort", sort); } catch (_) {} render(); } },
+    "sep",
+    { label: "Appearance…", icon: "palette", action: () => modal((box, done) => { box.append(el("h2", { text: "Appearance" }), themeControls(), el("div", { class: "actions" }, el("button", { class: "btn primary", text: "Done", onclick: () => done() }))); }) }
   ], { align: "right" }));
   const s = $("#hSearch");
   s.addEventListener("input", () => { query = s.value.trim(); render(); });

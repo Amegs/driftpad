@@ -4,6 +4,8 @@ import * as G from "./geom.js";
 import * as pdfm from "./pdfm.js";
 import * as MX from "./mathx.js";
 import { latexToText, textToLatex, texToPlain } from "./mqtex.js";
+import * as ENG from "./eng.js";
+import { isDark, onThemeChange, themeControls } from "./theme.js";
 import * as STUDY from "./study.js";
 import * as CIR from "./circuit.js";
 import { $, el, icon, iconBtn, toast, confirmDialog, promptDialog, menu, closeMenu, pickFile, choiceDialog, shareFiles, safeName, segmented, modal } from "./ui.js";
@@ -20,7 +22,7 @@ const PEN_TYPES = [["fountain", "Fountain pen"], ["ball", "Ballpoint"], ["brush"
 const TAPE_COLORS = ["#F2B84B", "#7FB6EE", "#EE8FB0", "#8ECF9B", "#B9A3EE", "#9AA3B5"];
 const NOTE_COLORS = ["#FFE76E", "#FFC2D4", "#BDE3FF", "#C8F0BF", "#FFD1A1", "#E4D7FF"];
 const PAPERS = [["dots", "Dots"], ["grid", "Grid"], ["lines", "Lines"], ["graph", "Graph"], ["iso", "Isometric"], ["music", "Music"], ["blank", "Blank"]];
-const TONES = [["auto", "Match iPad", null], ["mist", "Mist", "#F7F8FA"], ["white", "White", "#FFFFFF"], ["cream", "Cream", "#FBF6EA"], ["sage", "Sage", "#EDF2EA"], ["slate", "Slate", "#2B303B"], ["blueprint", "Blueprint", "#1D3A66"], ["chalk", "Chalkboard", "#23372E"], ["night", "Night", "#16181D"]];
+const TONES = [["auto", "Match iPad", null], ["mist", "Mist", "#F7F8FA"], ["white", "White", "#FFFFFF"], ["cream", "Cream", "#FBF6EA"], ["sand", "Sand", "#F3ECDD"], ["sage", "Sage", "#EDF2EA"], ["sky", "Sky", "#EAF2FB"], ["blush", "Blush", "#FBEFF1"], ["slate", "Slate", "#2B303B"], ["blueprint", "Blueprint", "#1D3A66"], ["chalk", "Chalkboard", "#23372E"], ["night", "Night", "#16181D"]];
 const TEMPLATES = [["ruled", "Ruled"], ["narrow", "Narrow"], ["grid", "Grid"], ["graph", "Graph"], ["dots", "Dots"], ["iso", "Isometric"], ["cornell", "Cornell"], ["music", "Music"], ["blank", "Blank"]];
 const NOTE_FS = 17;
 const MATH_FONT = '"Iowan Old Style", "Palatino Linotype", Palatino, "Cambria Math", Cambria, Georgia, serif';
@@ -48,13 +50,13 @@ const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } ca
 // ---------- state ----------
 let node = null, onCloseCb = null, isOpen = false;
 const S = { mode: "canvas", cam: { cx: 0, cy: 0, z: 1, r: 0 }, list: [], map: new Map(), maxZ: 0, sel: new Set(), undo: [], redo: [], pages: [], pageMap: new Map(), dirty: false, layers: [], activeLayer: null,
-  mathRes: new Map(), mathScope: new Map(), mathVer: 0, mathSig: "", marks: [], hw: [], pdfText: {}, bg: { paper: "dots", tone: "auto" } };
+  mathRes: new Map(), mathScope: new Map(), mathVer: 0, mathSig: "", marks: [], hw: [], recs: [], pdfText: {}, bg: { paper: "dots", tone: "auto" } };
 let W = 0, H = 0, DPR = 1, cosR = 1, sinR = 0;
 let cv, ov, ctx, octx;
 const mctx = document.createElement("canvas").getContext("2d");
 let clipboard = null;
 
-const darkScheme = window.matchMedia("(prefers-color-scheme: dark)");
+const darkScheme = { get matches() { return isDark(); }, addEventListener: (_t, f) => onThemeChange(f) }; // follows the app's own Light / Dark choice too
 function toneColor() { const t = TONES.find(x => x[0] === S.bg.tone); return t && t[2] ? t[2] : (darkScheme.matches ? "#16181D" : "#F7F8FA"); }
 const darkPaper = () => S.mode === "canvas" && G.luminance(toneColor()) < 0.4;
 const inkCache = new Map();
@@ -91,7 +93,7 @@ function mathLayout(it) {
     for (const i of cs) {
       const r = res[i];
       if (many) push("head", `STEPS · LINE ${i + 1}`, 0);
-      const walk = (list, d) => { for (const st of list) { push("title", st.title, d); if (st.text) push("text", st.text, d); if (st.rule) push("rule", texToPlain(st.rule), d); if (st.note) push("text", texToPlain(st.note), d); if (st.math) push(st.final ? "final" : "math", texToPlain(st.math), d); if (st.sub) walk(st.sub, d + 1); } };
+      const walk = (list, d) => { for (const st of list) { push("title", st.title, d); if (st.text) push("text", st.text, d); if (st.rule) push("rule", texToPlain(st.rule), d); if (st.note) push("text", texToPlain(st.note), d); if (st.math) push(st.final ? "final" : "math", texToPlain(st.math), d); if (st.mat) for (const row of st.mat.rows) push("math", "[ " + row.map(v => v.padStart(4)).join(" ") + " ]", d); if (st.table) { push("text", st.table.head.join("   "), d); for (const row of st.table.rows) push("math", row.join("   "), d); } if (st.sub) walk(st.sub, d + 1); } };
       walk(r.steps, 0); y += size * 0.4;
     }
     h = y;
@@ -133,6 +135,7 @@ const wbox = it => G.worldBox(it, measure);
 function invalidateShape(it) { G.invalidateShape(it); it._m = null; }
 function insertItem(it) {
   if (S.map.has(it.id)) return;
+  if (rec && !it.rec && it.t !== "pdf" && it.t !== "im") { it.rec = rec.id; it.rt = Date.now() - rec.start; }
   if (typeof it.z !== "number") it.z = ++S.maxZ;
   S.maxZ = Math.max(S.maxZ, it.z);
   let lo = 0, hi = S.list.length;
@@ -339,7 +342,7 @@ function renderScene(c, v, o = {}) {
           c.globalAlpha = alpha;
           drawPdf(it.blob, it.page, 0, it.w, it.h, cam.z * it.u * dpr, (wx, wy) => G.toLocal(it, wx, wy), o.pdfOverride && o.pdfOverride("i:" + it.id));
           c.globalAlpha = 1;
-        } else drawItem(c, it, dark && S.mode === "canvas", lightUnder, alpha, cam.z * it.u * dpr);
+        } else drawItem(c, it, dark && S.mode === "canvas", lightUnder, alpha * replayAlpha(it), cam.z * it.u * dpr);
       }
     }
   }
@@ -684,7 +687,7 @@ function selScreenBox() {
 }
 
 // ---------- history ----------
-const SNAP_KEYS = ["ox", "oy", "u", "rot", "col", "fill", "text", "size", "sw", "pg", "_pgx", "_pgy", "z", "ly", "lines", "tex", "fmt", "rowFmt", "cSteps", "check", "rows", "params", "view", "view3", "open", "w", "h"];
+const SNAP_KEYS = ["ox", "oy", "u", "rot", "col", "fill", "text", "size", "sw", "pg", "_pgx", "_pgy", "z", "ly", "lines", "tex", "fmt", "rowFmt", "cSteps", "value", "valText", "result", "check", "rows", "params", "view", "view3", "open", "w", "h"];
 function cleanData(v) {
   if (Array.isArray(v)) return v.map(cleanData);
   if (v && typeof v === "object" && !ArrayBuffer.isView(v)) { const o = {}; for (const k in v) if (k[0] !== "_") o[k] = cleanData(v[k]); return o; }
@@ -741,6 +744,7 @@ function blobsUsed() {
   const s = new Set();
   for (const it of S.list) if (it.blob) s.add(it.blob);
   for (const p of S.pages) if (p.blob) s.add(p.blob);
+  for (const r of S.recs || []) s.add(r.blob);
   return [...s];
 }
 async function saveNow(force) {
@@ -748,7 +752,7 @@ async function saveNow(force) {
   if (!node || !S.dirty) return;
   if (!force && (action || gesture) && isOpen && document.visibilityState === "visible") { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 700); return; }
   S.dirty = false;
-  const content = { id: node.id, v: 2, items: S.list.map(serItem), pages: S.pages.map(serPage), layers: S.layers.map(l => Object.assign({}, l)), bg: Object.assign({}, S.bg), marks: S.marks, hw: S.hw, pdfText: S.pdfText, blobs: blobsUsed() };
+  const content = { id: node.id, v: 2, items: S.list.map(serItem), pages: S.pages.map(serPage), layers: S.layers.map(l => Object.assign({}, l)), bg: Object.assign({}, S.bg), marks: S.marks, hw: S.hw, recs: S.recs, pdfText: S.pdfText, blobs: blobsUsed() };
   try { node.text = textIndex(); } catch (_) {}
   savingNow = (async () => {
     try {
@@ -831,6 +835,7 @@ function beginTool(e, suppress) {
   } else if (t === "picker") {
     pickColorAt(e.clientX, e.clientY); return;
   } else if (t === "circuit") {
+    const sp = snapConn(w.x, w.y); if (sp) { frame.ox = sp.x; frame.oy = sp.y; }
     action = Object.assign(base, { kind: "circuit", frame, item: null });
   }
   invalidate();
@@ -980,7 +985,11 @@ function moveAction(e) {
     }
     case "erase": { const w = s2w(e.clientX, e.clientY); eraseAlong(a.lw, w); a.lw = w; break; }
     case "shape": updateShapeAction(e); break;
-    case "circuit": { const l = pointerLocal(a.frame, e); a.item = makePart(a.frame, l.x, l.y, a.item && a.item.id); invalidateOverlay(); break; }
+    case "circuit": {
+      const w = s2w(e.clientX, e.clientY), sp = snapConn(w.x, w.y, a.item && a.item.id);
+      const l = sp ? G.toLocal(a.frame, sp.x, sp.y) : pointerLocal(a.frame, e);
+      a.item = makePart(a.frame, l.x, l.y, a.item && a.item.id, !!sp); invalidateOverlay(); break;
+    }
     case "tapebox": {
       const l = pointerLocal(a.frame, e), f = a.frame, w0 = Math.abs(l.x), h0 = Math.abs(l.y);
       const o = G.toWorldPt(f, Math.min(0, l.x), Math.min(0, l.y));
@@ -1092,6 +1101,7 @@ function textAt(x, y) {
 }
 function tapAt(sx, sy) {
   const w = s2w(sx, sy);
+  if (replaySeekAt(w.x, w.y)) return;
   const tp = tapeAt(w.x, w.y); if (tp) { toggleTape(tp); return; }
   if (prefs.tool === "text") { const nt = noteAt(w.x, w.y); nt ? openNote(nt) : textAt(w.x, w.y); }
   else if (prefs.tool === "lasso") selectAt(w.x, w.y);
@@ -1362,6 +1372,11 @@ function positionSelbar() {
   const gb = bar.querySelector('[data-sel="graph"]'), eb = bar.querySelector('[data-sel="edit"]');
   if (gb) gb.hidden = !(one && one.t === "mx");
   if (eb) eb.hidden = !(one && (one.t === "mx" || one.t === "gr" || one.t === "nt"));
+  const sel = selectedItems();
+  const show = (tag, on) => bar.querySelectorAll(`[data-sel="${tag}"]`).forEach(b => { b.hidden = !on; });
+  show("ink", sel.some(it => it.t === "s" && it.pen !== "hl"));
+  show("circ", sel.some(it => it.t === "cc" && CIR.UNIT[it.kind]));
+  show("logic", sel.some(it => it.t === "cc" && CIR.GATES.includes(it.kind)));
   const r = bar.getBoundingClientRect();
   let x = (bx.x0 + bx.x1) / 2 - r.width / 2, y = bx.y0 - r.height - 48;
   if (y < 120) y = bx.y1 + 18;
@@ -1866,6 +1881,10 @@ function buildSelbar() {
     }),
     btn("layers", "Layer", e => menu(e.currentTarget, S.layers.slice().reverse().map(l => ({ label: (selectedItems().every(it => it.ly === l.id) ? "✓ " : "") + l.name, icon: "layers", action: () => moveSelToLayer(l.id) })))),
     btn("cards", "Flashcard", () => startCard()),
+    tagSel(btn("math", "To math", strokesToMath), "ink"),
+    tagSel(btn("circuit", "Solve", solveDrawn), "circ"),
+    tagSel(btn("edit", "Values", () => valuesDialog(circuitSel())), "circ"),
+    tagSel(btn("grid", "Truth table", truthFromGates), "logic"),
     tagSel(btn("graph", "Graph", () => { const it = selectedItems()[0]; if (it && it.t === "mx") graphFromMath(it); }), "graph"),
     tagSel(btn("edit", "Edit", () => { const it = selectedItems()[0]; if (!it) return; if (it.t === "mx") { S.sel.clear(); openMath(it); } else if (it.t === "gr") openGraphPanel(it); else if (it.t === "nt") openNote(it); }), "edit"),
     btn("copy", "Duplicate", duplicateSel), btn("paste", "Copy", copySel), btn("front", "Bring to front", bringFront), btn("trash", "Delete", deleteSel, "danger"));
@@ -2065,7 +2084,7 @@ function moveSelToLayer(id) {
 }
 
 // settings popover
-function closePopovers() { for (const id of ["#eSettings", "#eMarks", "#eHist", "#eTimer", "#eSearch"]) { const p = $(id); if (p) p.hidden = true; } closeLayersPanel(); closeMoreTools(); }
+function closePopovers() { for (const id of ["#eSettings", "#eMarks", "#eHist", "#eTimer", "#eSearch", "#eRecs"]) { const p = $(id); if (p) p.hidden = true; } closeLayersPanel(); closeMoreTools(); }
 function openSettings(anchor) {
   const pop = $("#eSettings");
   if (!pop.hidden) { pop.hidden = true; return; }
@@ -2095,6 +2114,7 @@ function openSettings(anchor) {
     el("p", { class: "help", text: "Auto turns it off once you've used Apple Pencil, so a resting palm can't undo or redo. Use the undo buttons or Undo history instead." })));
   pop.append(sec("Quick switch button", segmented("setQuick", [["on", "On"], ["off", "Off"]], prefs.quickOn === false ? "off" : "on", v => { prefs.quickOn = v === "on"; savePrefs(); updateQuick(); }).node,
     el("p", { class: "help", text: "Apple doesn't let web apps use the Pencil's double-tap, so this round button does the same job: tap it to jump to the eraser and back. Press and hold it to choose a different tool." })));
+  pop.append(sec("Look", themeControls()));
   pop.append(sec("Hold to snap shapes", segmented("setSnap", [["on", "On"], ["off", "Off"]], prefs.snap ? "on" : "off", v => { prefs.snap = v === "on"; savePrefs(); renderOptions(); }).node));
   const acts = el("div", { class: "pop-actions" });
   acts.append(el("button", { class: "btn", onclick: () => { closePopovers(); openExport(); }, html: icon("share") + "<span>Export & share…</span>" }),
@@ -2193,7 +2213,7 @@ let mathEd = null, MQ = null, mathTimer = 0;
 function hitMath(w) { let hit = null; for (const it of S.list) if (it.t === "mx" && editable(it) && G.hitItem(it, w.x, w.y, 8 / S.cam.z, measure, pathFor)) hit = it; return hit; }
 const mqReady = () => { if (!MQ && window.MathQuill && window.jQuery) { try { MQ = window.MathQuill.getInterface(2); } catch (_) {} } return MQ; };
 const usePlain = () => !!prefs.mathPlain || !mqReady();
-const MQ_OPTS = handlers => ({ autoCommands: "pi theta sqrt sum int nthroot infty", autoOperatorNames: "sin cos tan sec csc cot arcsin arccos arctan sinh cosh tanh ln log exp lim solve simplify expand factor abs", autoSubscriptNumerals: true, charsThatBreakOutOfSupSub: "+-=<>", supSubsRequireOperand: true, restrictMismatchedBrackets: true, handlers });
+const MQ_OPTS = handlers => ({ autoCommands: "pi theta sqrt sum int nthroot infty", autoOperatorNames: "sin cos tan sec csc cot arcsin arccos arctan sinh cosh tanh ln log exp lim solve simplify expand factor abs truth kmap logic rref det inv eig twos bin hex oct dec and xor nand nor xnor not shl shr", autoSubscriptNumerals: true, charsThatBreakOutOfSupSub: "+-=<>", supSubsRequireOperand: true, restrictMismatchedBrackets: true, handlers });
 const fmtLabel = f => { const m = (MX.FORMATS.find(x => x[0] === ((f && f.mode) || "auto")) || [0, "Auto"])[1]; return ["fixed", "sig", "sci", "eng"].includes(f && f.mode) ? `${m} · ${f.digits || 4}` : m; };
 function openMath(it, w) {
   if (!MX.ready()) { toast("The math engine is still loading. Try again in a moment."); return; }
@@ -2385,6 +2405,8 @@ function renderSteps(steps) {
       if (s.rule) st.append(texEl(s.rule, "st-rule"));
       if (s.note) st.append(texEl(s.note, "st-note"));
       if (s.math) st.append(texEl(s.math, "st-math"));
+      if (s.mat) st.append(matEl(s.mat));
+      if (s.table) st.append(tableEl(s.table));
       if (s.sub && s.sub.length) {
         const inner = el("div", { class: "st-sub", hidden: true });
         const tog = el("button", { class: "st-more", text: `Show ${s.sub.length} more step${s.sub.length === 1 ? "" : "s"}`, onclick: () => { inner.hidden = !inner.hidden; tog.textContent = inner.hidden ? `Show ${s.sub.length} more step${s.sub.length === 1 ? "" : "s"}` : "Hide"; } });
@@ -2396,6 +2418,17 @@ function renderSteps(steps) {
   };
   add(steps, box, 0);
   return box;
+}
+function matEl(m) {
+  const g = el("div", { class: "st-mat", style: { gridTemplateColumns: `repeat(${m.rows[0] ? m.rows[0].length : 1}, auto)` } });
+  m.rows.forEach(r => r.forEach((v, j) => g.append(el("span", { class: m.aug != null && j === m.aug ? "aug" : "", text: v }))));
+  return el("div", { class: "st-matwrap" }, g);
+}
+function tableEl(t) {
+  const tb = el("table", { class: "st-table" + (t.kmap ? " kmap" : "") });
+  tb.append(el("tr", {}, ...t.head.map(h => el("th", { text: h }))));
+  for (const r of t.rows) tb.append(el("tr", {}, ...r.map((v, j) => el(j === 0 && t.kmap ? "th" : "td", { text: v, class: !t.kmap && j === r.length - 1 && t.head.length > 2 ? "out" : t.kmap && v === "1" && j ? "one" : "" }))));
+  return el("div", { class: "st-tablewrap" }, tb);
 }
 function texEl(latex, cls) {
   const span = el("div", { class: cls });
@@ -2459,7 +2492,7 @@ function mathMoreMenu(anchor) {
 }
 function mathHelp() {
   modal((box, done) => {
-    const rows = [["2x + 3 = 11", "solves it, with steps"], ["∫ x² sin(x) dx", "antiderivative F(x), with steps"], ["∫ from 0 to 1 (type int, then _ and ^)", "definite integral, exact if possible"], ["F(x) = ∫ 2x dx", "saves the antiderivative as F so F(3) − F(1) works"], ["d/dx x³ + 2x  (or d/dx as a fraction)", "derivative with steps"], ["lim x→0 sin(x)/x  (type lim, then _)", "limit, with L'Hôpital if needed"], ["solve x + y = 3, x − y = 1", "systems"], ["factor x² − 5x + 6 · expand (x+1)³", "rewrite"], ["y = x² + a", "graph + a slider for a"], ["5 kΩ · 2 mA", "units (plain text input works best)"]];
+    const rows = [["2x + 3 = 11", "solves it, with steps"], ["∫ x² sin(x) dx", "antiderivative F(x), with steps"], ["∫ from 0 to 1 (type int, then _ and ^)", "definite integral, exact if possible"], ["F(x) = ∫ 2x dx", "saves the antiderivative as F so F(3) − F(1) works"], ["d/dx x³ + 2x  (or d/dx as a fraction)", "derivative with steps"], ["lim x→0 sin(x)/x  (type lim, then _)", "limit, with L'Hôpital if needed"], ["solve x + y = 3, x − y = 1", "systems"], ["factor x² − 5x + 6 · expand (x+1)³", "rewrite"], ["y = x² + a", "graph + a slider for a"], ["rref([1,2;3,4]) · det(A) · inv(A) · eig(A)", "matrices, with row operations as steps"], ["45 to bin · hex(255) · twos(-5, 8)", "bases and two's complement"], ["AND(0b1100, 0b1010) · shl(5, 2)", "bitwise operations, bit by bit"], ["truth A'B + AB · kmap m(0,1,3,7)", "truth table, K-map, simplified"], ["5 kΩ · 2 mA", "units (plain text input works best)"]];
     box.append(el("h2", { text: "What you can type" }), el("div", { class: "mp-helplist" }, ...rows.map(([a, b]) => el("div", {}, el("code", { text: a }), el("span", { text: b })))),
       el("p", { class: "help-text", text: "Tap an answer to show it as exact, decimal, rounded, scientific, engineering or a fraction. Tap Steps to see how it was worked out, and Use to keep working with the result." }),
       el("div", { class: "actions" }, el("button", { class: "btn primary", text: "Got it", onclick: () => done() })));
@@ -2636,7 +2669,7 @@ function graphableRows(it, detailed) {
     const a = MX.analyze(line);
     if (a.kind === "func" && a.params.length === 1 && !/^(integral|derivative)\(|^d\/d/.test(a.rhs.trim())) { const src = `${a.name}(x)`; rows.push({ i, src, c: MX.compileRow(src, S.mathScope) }); return; }
     if (a.kind === "func") { const src = `${a.name}(x)`, c = MX.compileRow(src, S.mathScope); if (c.type !== "error" && c.type !== "empty") rows.push({ i, src, c }); return; }
-    if (["deriv", "solve", "simplify", "expand", "factor", "cont", "integral", "limit"].includes(a.kind)) return;
+    if (["deriv", "solve", "simplify", "expand", "factor", "cont", "integral", "limit", "matop", "base", "twos", "bits", "logic"].includes(a.kind)) return;
     const c = MX.compileRow(line, S.mathScope);
     if (c.type === "empty" || c.type === "error") return;
     if (a.kind === "expr" && c.type === "fx" && !MX.freeSymbols(a.expr, S.mathScope).has("x")) return;
@@ -3236,18 +3269,335 @@ async function studyHere() {
 
 // ---------- circuit tool ----------
 function nextPartLabel(kind) {
+  if (kind === "input" || kind === "output") { const used = new Set(S.list.filter(i => i.t === "cc" && i.kind === kind).map(i => i.label)); return (kind === "input" ? "ABCDEFGH".split("") : ["Y", "Z", "X", "W", "F"]).find(l => !used.has(l)) || ""; }
   const p = CIR.prefixOf(kind); if (!p || !prefs.partLabels) return "";
   let n = 0; for (const it of S.list) if (it.t === "cc" && it.label && it.label.startsWith(p) && /^\D+\d+$/.test(it.label)) n = Math.max(n, parseInt(it.label.slice(p.length), 10) || 0);
   return p + (n + 1);
 }
-function makePart(frame, lx, ly, id) {
+function makePart(frame, lx, ly, id, exact) {
   const kind = prefs.part || "resistor";
   let len = Math.hypot(lx, ly), ang = Math.atan2(ly, lx);
-  const q = Math.round(ang / (Math.PI / 4)) * (Math.PI / 4); if (Math.abs(ang - q) < 0.14) ang = q;
+  const q = Math.round(ang / (Math.PI / 4)) * (Math.PI / 4); if (!exact && Math.abs(ang - q) < 0.14) ang = q;
   let pts;
   if (kind === "wire") pts = Math.abs(Math.sin(2 * ang)) < 0.05 ? [0, 0, Math.cos(ang) * len, Math.sin(ang) * len] : [0, 0, lx, 0, lx, ly];
   else pts = [0, 0, Math.cos(ang) * len, Math.sin(ang) * len];
   return { id: id || uid(), t: "cc", kind, pts, col: prefs.color.circuit || INK[0], sw: SIZES.shape[prefs.size.shape], label: "", ox: frame.ox, oy: frame.oy, u: frame.u, rot: frame.rot };
+}
+
+// ---------- circuits: snapping to connection points, values, solving, truth tables from gates ----------
+function connPoints(skipId) {
+  const out = [];
+  for (const it of S.list) if (it.t === "cc" && it.id !== skipId) for (const p of CIR.ports(it)) out.push(G.toWorldPt(it, p.x, p.y));
+  return out;
+}
+function snapConn(wx, wy, skipId) {
+  let best = null, bd = 16 / S.cam.z;
+  for (const p of connPoints(skipId)) { const d = Math.hypot(p.x - wx, p.y - wy); if (d < bd) { bd = d; best = p; } }
+  return best;
+}
+// every connection point becomes a node; points that touch (or sit on a wire) are the same node
+function buildNets(items) {
+  const pts = [];
+  for (const it of items) for (const p of CIR.ports(it)) { const w = G.toWorldPt(it, p.x, p.y); pts.push({ it, role: p.role, i: p.i, x: w.x, y: w.y }); }
+  const par = pts.map((_, i) => i), find = i => { while (par[i] !== i) i = par[i] = par[par[i]]; return i; }, uni = (a, b) => { if (a >= 0 && b >= 0) par[find(a)] = find(b); };
+  const tol = it => 14 * it.u;
+  for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) if (Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y) < Math.max(tol(pts[i].it), tol(pts[j].it))) uni(i, j);
+  for (const w of items.filter(it => it.kind === "wire")) {
+    const ends = []; pts.forEach((p, i) => { if (p.it === w) ends.push(i); }); uni(ends[0], ends[1]);
+    const P = w.pts, segs = [];
+    for (let k = 0; k + 3 < P.length; k += 2) segs.push([G.toWorldPt(w, P[k], P[k + 1]), G.toWorldPt(w, P[k + 2], P[k + 3])]);
+    pts.forEach((p, i) => { if (p.it === w) return; for (const [a, b] of segs) if (Math.sqrt(G.segDist2(p.x, p.y, a.x, a.y, b.x, b.y)) < tol(w)) uni(i, ends[0]); });
+  }
+  const idx = (it, role, n) => pts.findIndex(p => p.it === it && p.role === role && (n == null || p.i === n));
+  return { node: (it, role, n) => { const k = idx(it, role, n); return k < 0 ? null : find(k); }, join: (it, r1, r2) => uni(idx(it, r1), idx(it, r2)) };
+}
+const SOLVABLE = ["resistor", "vsource", "battery", "isource", "acsource"];
+function circuitSel() { return selectedItems().filter(it => it.t === "cc" && !CIR.LOGIC.includes(it.kind)); }
+function valuesDialog(items, intro) {
+  const list = items.filter(it => CIR.UNIT[it.kind]);
+  if (!list.length) { toast("Nothing here takes a value (resistors, sources, capacitors, inductors do)"); return Promise.resolve(false); }
+  const names = { resistor: "Resistor", capacitor: "Capacitor", inductor: "Inductor", vsource: "Voltage source", acsource: "AC source", battery: "Battery", isource: "Current source" };
+  const hint = { resistor: "e.g. 4.7k", capacitor: "e.g. 10u", inductor: "e.g. 2m", vsource: "e.g. 9", acsource: "e.g. 5", battery: "e.g. 1.5", isource: "e.g. 2m" };
+  return modal((box, done) => {
+    const inputs = list.map(it => el("input", { class: "field", value: it.valText || (it.value != null ? CIR.valueText(it) : ""), placeholder: hint[it.kind], autocomplete: "off", autocapitalize: "off", inputmode: "text" }));
+    const save = () => {
+      const vals = []; let bad = false;
+      inputs.forEach((inp, i) => { const t = inp.value.trim(), v = t ? ENG.parseValue(t) : null; inp.classList.toggle("bad", !!t && v == null); if (t && v == null) bad = true; vals.push([t, v]); });
+      if (bad) return;
+      const xf = list.map(it => ({ it, a: snap(it) }));
+      list.forEach((it, i) => { const [t, v] = vals[i]; if (v == null) { delete it.value; delete it.valText; } else { it.value = v; it.valText = t; } delete it.result; invalidateShape(it); });
+      xf.forEach(x => { x.b = snap(x.it); }); pushOp({ xf }); invalidate();
+      done(true);
+    };
+    box.append(el("h2", { text: "Component values" }), el("p", { class: "help-text", text: (intro ? intro + ". " : "") + "Use k, M, m, u, n, p for prefixes (4.7k = 4700 Ω, 2m = 0.002 A)." }),
+      el("div", { class: "vals" }, ...list.map((it, i) => el("label", { class: "val-row" }, el("span", {}, el("strong", { text: it.label || "—" }), el("small", { text: names[it.kind] })), inputs[i], el("em", { text: CIR.UNIT[it.kind] })))),
+      el("div", { class: "actions" }, el("button", { class: "btn", text: "Cancel", onclick: () => done(false) }), el("button", { class: "btn primary", text: "Save", onclick: save })));
+    setTimeout(() => { const f = inputs.find(i => !i.value) || inputs[0]; f && f.focus(); }, 60);
+  });
+}
+async function solveDrawn() {
+  let items = circuitSel();
+  if (!items.some(it => SOLVABLE.includes(it.kind))) { toast("Select a circuit with resistors and a source (lasso around it) first"); return; }
+  if (items.some(it => SOLVABLE.includes(it.kind) && it.value == null) && !(await valuesDialog(items, "Add the values first"))) return;
+  if (items.some(it => SOLVABLE.includes(it.kind) && it.value == null)) { toast("Every resistor and source needs a value"); return; }
+  const nets = buildNets(items);
+  items.filter(it => it.kind === "inductor").forEach(it => nets.join(it, "a", "b"));
+  const parts = [], notes = []; let ground = null;
+  for (const it of items) {
+    const a = nets.node(it, "a"), b = nets.node(it, "b"), base = { id: it.id, kind: it.kind, label: it.label, value: it.value, a, b };
+    switch (it.kind) {
+      case "resistor": if (!(it.value > 0)) { toast(`${it.label || "A resistor"} needs a value above 0`); return; } parts.push(base); break;
+      case "vsource": case "acsource": parts.push(Object.assign(base, { pos: b, neg: a })); break;
+      case "battery": parts.push(Object.assign(base, { pos: a, neg: b })); break;
+      case "isource": parts.push(base); break;
+      case "ground": ground = a; break;
+      case "capacitor": notes.push(`${it.label || "Capacitor"}: an open circuit in DC (no current)`); break;
+      case "inductor": notes.push(`${it.label || "Inductor"}: a plain wire in DC`); break;
+      case "switch": notes.push(`${it.label || "Switch"}: drawn open, so no current flows through it`); break;
+      case "diode": case "led": notes.push(`${it.label || "Diode"}: diodes aren't linear, so it's left out (treated as open)`); break;
+    }
+  }
+  const names = new Map(); let k = 1;
+  if (ground != null) names.set(ground, "0");
+  for (const p of parts) for (const n of [p.a, p.b]) if (!names.has(n)) names.set(n, String(k++));
+  const R = ENG.solveCircuit(parts, names, ground);
+  if (notes.length) R.steps.splice(Math.max(1, R.steps.length - 1), 0, { title: "Parts that work differently in DC", text: notes.join("\n") });
+  if (ground == null && R.ok) R.steps.splice(1, 0, { title: "No ground symbol, so the − end of the first source is 0 V", text: "Add a ground part to choose a different reference." });
+  showSolveResult(R, items);
+}
+function showSolveResult(R, items) {
+  const had = items.some(it => it.result);
+  modal((box, done) => {
+    const apply = on => {
+      const xf = items.map(it => ({ it, a: snap(it) }));
+      for (const it of items) { const r = on && R.results && R.results.find(x => x.id === it.id); if (r) it.result = r.text; else delete it.result; invalidateShape(it); }
+      xf.forEach(x => { x.b = snap(x.it); }); pushOp({ xf }); invalidate(); done();
+    };
+    box.classList.add("wide");
+    box.append(el("h2", { text: R.ok ? "Circuit solved" : "Couldn't solve this circuit" }), el("div", { class: "solve-steps" }, renderSteps(R.steps)),
+      el("div", { class: "actions" },
+        had ? el("button", { class: "btn", text: "Clear from drawing", onclick: () => apply(false) }) : null,
+        el("button", { class: "btn", text: "Edit values", onclick: async () => { done(); if (await valuesDialog(items)) solveDrawn(); } }),
+        R.ok ? el("button", { class: "btn primary", text: "Show on drawing", onclick: () => apply(true) }) : el("button", { class: "btn primary", text: "Close", onclick: () => done() })));
+  });
+}
+function truthFromGates() {
+  const items = selectedItems().filter(it => it.t === "cc" && (CIR.LOGIC.includes(it.kind) || it.kind === "wire"));
+  const ins = items.filter(it => it.kind === "input"), outs = items.filter(it => it.kind === "output"), gates = items.filter(it => CIR.GATES.includes(it.kind));
+  if (!ins.length || !outs.length || !gates.length) { toast("Select gates with logic inputs (A, B…) and an output (Y), joined by wires"); return; }
+  const nets = buildNets(items), driver = new Map();
+  for (const it of ins) driver.set(nets.node(it, "src"), { v: it.label || "?" });
+  for (const g of gates) { const n = nets.node(g, "out"); if (driver.has(n)) { toast("Two outputs are wired together"); return; } driver.set(n, { g }); }
+  const vars = [...new Set(ins.map(i => i.label || "?"))].sort();
+  const OPS = { not: a => (a ? 0 : 1), and: (a, b) => a & b, or: (a, b) => a | b, xor: (a, b) => a ^ b, nand: (a, b) => ((a & b) ? 0 : 1), nor: (a, b) => ((a | b) ? 0 : 1), xnor: (a, b) => ((a ^ b) ? 0 : 1) };
+  const val = (n, env, seen) => {
+    const d = driver.get(n);
+    if (!d) throw new Error("A gate input or the output isn't connected to anything");
+    if (d.v) return env[d.v];
+    if (seen.has(n)) throw new Error("The gates loop back on themselves");
+    seen.add(n);
+    const g = d.g, ins2 = g.kind === "not" ? [val(nets.node(g, "in", 0), env, seen)] : [0, 1].map(i => val(nets.node(g, "in", i), env, seen));
+    seen.delete(n);
+    return OPS[g.kind](...ins2);
+  };
+  let results;
+  try { results = outs.map(o => { const n = nets.node(o, "sink"); return ENG.truthFromFn(vars, m => { const env = {}; vars.forEach((v, i) => { env[v] = (m >> (vars.length - 1 - i)) & 1; }); return val(n, env, new Set()); }, o.label || "Y"); }); }
+  catch (e) { toast(e.message); return; }
+  modal((box, done) => {
+    box.classList.add("wide");
+    box.append(el("h2", { text: "Truth table" }), ...results.map(r => el("div", { class: "solve-steps" }, el("p", { class: "solve-head", text: r.show }), renderSteps(r.steps))),
+      el("div", { class: "actions" }, el("button", { class: "btn", text: "Add to a math block", onclick: () => { done(); const b = selBox(items); const it = { id: uid(), t: "mx", lines: results.map(r => `truth ${r.show}`), size: 22, col: INK[0], check: true, ox: b.x0, oy: b.y1 + 30 / S.cam.z, u: 1 / S.cam.z, rot: -S.cam.r }; addItems([it]); recomputeMath(true); } }),
+        el("button", { class: "btn primary", text: "Close", onclick: () => done() })));
+  });
+}
+function selBox(items) { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const it of items) { const b = wbox(it); x0 = Math.min(x0, b.x0); y0 = Math.min(y0, b.y0); x1 = Math.max(x1, b.x1); y1 = Math.max(y1, b.y1); } return { x0, y0, x1, y1 }; }
+
+// ---------- handwritten math --> math block ----------
+// renders some items to a white PNG (used to send handwriting to the AI service)
+function itemsPNG(items, maxSide = 1400) {
+  const b = selBox(items), bw = Math.max(b.x1 - b.x0, 1e-9), bh = Math.max(b.y1 - b.y0, 1e-9), pad = 0.08 * Math.max(bw, bh);
+  const k = Math.min(maxSide / (Math.max(bw, bh) + pad * 2), 4 / Math.min(...items.map(i => i.u)));
+  const v = { cam: { cx: (b.x0 + b.x1) / 2, cy: (b.y0 + b.y1) / 2, z: k, r: 0 }, W: Math.max(32, Math.round((bw + pad * 2) * k)), H: Math.max(32, Math.round((bh + pad * 2) * k)), dpr: 1 };
+  const ids = new Set(items.map(i => i.id)), cv2 = document.createElement("canvas"); cv2.width = v.W; cv2.height = v.H;
+  const x = cv2.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, v.W, v.H);
+  const savedTone = S.bg.tone; S.bg.tone = "white";
+  try { renderScene(x, v, { transparent: true, pages: false, filter: it => ids.has(it.id) }); } finally { S.bg.tone = savedTone; }
+  const out = document.createElement("canvas"); out.width = v.W; out.height = v.H; const o = out.getContext("2d"); o.fillStyle = "#fff"; o.fillRect(0, 0, v.W, v.H); o.drawImage(cv2, 0, 0);
+  return out.toDataURL("image/png");
+}
+const overlapX = (a, b) => Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+const isBar = (b, med) => { const w = b.x1 - b.x0, h = b.y1 - b.y0; return w > 1.3 * med && h < 0.28 * w; };
+// free reader --> Google's handwriting recognizer reads the symbols, then the layout (powers, fractions) comes from where they sit
+async function readMathStrokes(strokes) {
+  const B = strokes.map(it => ({ it, b: wbox(it) })).sort((p, q) => p.b.y0 - q.b.y0);
+  const hs = B.map(x => x.b.y1 - x.b.y0).sort((a, b) => a - b), med = Math.max(hs[Math.floor(hs.length / 2)] || 1, 1e-9);
+  // split into lines where there's a clear vertical gap
+  const lines = []; let cur = [], bottom = -Infinity;
+  for (const x of B) { if (cur.length && x.b.y0 > bottom + med * 0.7) { lines.push(cur); cur = []; bottom = -Infinity; } cur.push(x); bottom = Math.max(bottom, x.b.y1); }
+  if (cur.length) lines.push(cur);
+  const out = [];
+  for (const L of lines) out.push(await readMathGroup(L, med));
+  return out;
+}
+async function readMathGroup(B, med0) {
+  if (!B.length) return "";
+  const hs = B.filter(x => !isBar(x.b, med0)).map(x => x.b.y1 - x.b.y0).sort((a, b) => a - b), med = Math.max(hs[Math.floor(hs.length / 2)] || med0, 1e-9);
+  // a fraction bar: a long flat stroke with writing above and below it
+  const bars = B.filter(x => isBar(x.b, med)).sort((p, q) => (q.b.x1 - q.b.x0) - (p.b.x1 - p.b.x0));
+  for (const bar of bars) {
+    const inSpan = y => y !== bar && overlapX(y.b, bar.b) > 0.5 * Math.min(y.b.x1 - y.b.x0, bar.b.x1 - bar.b.x0) && !isBar(y.b, med);
+    const above = B.filter(y => inSpan(y) && (y.b.y0 + y.b.y1) / 2 < bar.b.y0), below = B.filter(y => inSpan(y) && (y.b.y0 + y.b.y1) / 2 > bar.b.y1);
+    if (!above.length || !below.length) continue;
+    const used = new Set([bar, ...above, ...below]);
+    const left = B.filter(y => !used.has(y) && y.b.x1 <= bar.b.x0 + med * 0.2), right = B.filter(y => !used.has(y) && !left.includes(y));
+    const [l, n, d, r] = await Promise.all([readMathGroup(left, med), readMathGroup(above, med), readMathGroup(below, med), readMathGroup(right, med)]);
+    return `${l}(${n})/(${d})${r}`;
+  }
+  // symbols = strokes that overlap side to side (the two strokes of x, +, =, the dot of an i)
+  const xs = B.slice().sort((p, q) => p.b.x0 - q.b.x0), syms = [];
+  for (const x of xs) {
+    const last = syms[syms.length - 1];
+    if (last && overlapX(last.b, x.b) > 0.3 * Math.min(last.b.x1 - last.b.x0, x.b.x1 - x.b.x0, med)) { last.items.push(x.it); last.b = { x0: Math.min(last.b.x0, x.b.x0), y0: Math.min(last.b.y0, x.b.y0), x1: Math.max(last.b.x1, x.b.x1), y1: Math.max(last.b.y1, x.b.y1) }; }
+    else syms.push({ items: [x.it], b: Object.assign({}, x.b) });
+  }
+  const order = it => S.list.indexOf(it);
+  const cands = await googleRead([xs.map(x => x.it).sort((a, b) => order(a) - order(b)), ...syms.map(s => s.items.sort((a, b) => order(a) - order(b)))]);
+  const whole = ((cands[0] || [])[0] || "").replace(/\s+/g, "");
+  const pick = list => (list || []).find(c => c.length === 1) || (list || [])[0] || "?";
+  const chars = [...whole].length === syms.length ? [...whole] : syms.map((s, i) => pick(cands[i + 1]));
+  const MAP = { "×": "x", "X": "x", "÷": "/", "−": "-", "–": "-", "·": "*", "•": "*", "∙": "*" };
+  const fix = (ch, i) => { ch = MAP[ch] || ch; const near = j => /\d/.test(chars[j] || ""); if (/^[oO]$/.test(ch) && (near(i - 1) || near(i + 1))) return "0"; if (/^[lI|]$/.test(ch) && (near(i - 1) || near(i + 1))) return "1"; return ch; };
+  // raised and smaller than the symbol before it --> an exponent
+  let s = "", ref = null, inSup = false;
+  syms.forEach((sy, i) => {
+    const ch = fix(chars[i] || "?", i), h = sy.b.y1 - sy.b.y0, cy = (sy.b.y0 + sy.b.y1) / 2;
+    const sup = ref && /[\w)]/.test(ch) && h < 0.8 * (ref.y1 - ref.y0) && cy < ref.y0 + 0.32 * (ref.y1 - ref.y0);
+    if (sup && !inSup) { s += "^("; inSup = true; } else if (!sup && inSup) { s += ")"; inSup = false; }
+    s += ch;
+    if (!sup && h > 0.45 * med) ref = sy.b;
+  });
+  if (inSup) s += ")";
+  return s;
+}
+async function strokesToMath() {
+  const strokes = selectedItems().filter(it => it.t === "s" && it.pen !== "hl");
+  if (!strokes.length) return;
+  if (!navigator.onLine) { toast("Reading handwriting needs internet."); return; }
+  toast("Reading your math…", 1600);
+  let lines, tex;
+  try {
+    if (aiReady()) { tex = parsePhotoLatex(await callVision(PHOTO_PROMPT, itemsPNG(strokes))); lines = tex.map(latexToText); }
+    else { lines = await readMathStrokes(strokes); tex = lines.map(() => null); }
+  } catch (e) { toast("Couldn't read it: " + (e.message || e)); return; }
+  if (!lines.length || !lines.some(l => l.trim())) { toast("Couldn't find math in that writing."); return; }
+  const b = selBox(strokes), lineH = (b.y1 - b.y0) / lines.length, size = 24;
+  const u = G.clamp(lineH / (size * 1.5), 0.6 / S.cam.z, 3 / S.cam.z);
+  const it = { id: uid(), t: "mx", lines, tex, size, col: strokes[0].col || INK[0], check: true, ox: b.x0, oy: b.y0, u, rot: 0, ly: strokes[0].ly || S.activeLayer };
+  assignPage(it);
+  for (const st of strokes) removeItem(st);
+  insertItem(it); pushOp({ added: [it], removed: strokes });
+  S.sel.clear(); recomputeMath(true); invalidate();
+  openMath(it);
+  if (mathEd) { it.lines.forEach((l, i) => { if (l.trim()) mathEd.open.add(i); }); refreshMathPanel(); }
+  if (!aiReady()) toast("Read with the free reader. Check it, and fix anything it got wrong.", 2600);
+}
+// ---------- lecture recording --> audio saved with the file, every stroke remembers when it was written ----------
+let rec = null, recTick = 0, replay = null;
+const mmssLong = ms => { const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s % 60).padStart(2, "0"); };
+function updateRecBtn() {
+  const b = $("#eRec"); if (!b) return;
+  b.classList.toggle("on", !!rec);
+  b.querySelector("span").textContent = rec ? mmssLong(Date.now() - rec.start) : "";
+  b.setAttribute("aria-label", rec ? "Stop recording" : "Record audio");
+}
+async function toggleRecord() {
+  if (rec) { await stopRecord(); return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) { toast("Recording isn't supported in this browser."); return; }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true } }); }
+  catch (_) { toast("Driftpad needs the microphone to record. Allow it in the iPad's Settings for Safari (or this app), then try again.", 4500); return; }
+  const type = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"].find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || "";
+  let mr; try { mr = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 64000 } : undefined); } catch (_) { mr = new MediaRecorder(stream); }
+  const r = rec = { mr, chunks: [], id: uid(), start: Date.now(), stream, type: mr.mimeType || type || "audio/mp4" };
+  mr.ondataavailable = e => { if (e.data && e.data.size) r.chunks.push(e.data); }; // the last piece arrives after stop() --> keep it on this recording, not on "rec"
+  mr.start(2000);
+  recTick = setInterval(updateRecBtn, 500); updateRecBtn();
+  toast("Recording. Everything you write now is linked to the audio.", 2200);
+}
+async function stopRecord(quiet) {
+  const r = rec; if (!r) return; rec = null; clearInterval(recTick); updateRecBtn();
+  await new Promise(res => { r.mr.addEventListener("stop", res, { once: true }); try { r.mr.stop(); } catch (_) { res(); } });
+  r.stream.getTracks().forEach(t => t.stop());
+  const blob = new Blob(r.chunks, { type: r.type.split(";")[0] });
+  if (!blob.size) { if (!quiet) toast("Nothing was recorded."); return; }
+  const bid = db.uid("b");
+  await db.put("blobs", { id: bid, type: blob.type, name: "recording", data: await blob.arrayBuffer() });
+  S.recs.push({ id: r.id, blob: bid, start: r.start, dur: Date.now() - r.start, name: `Recording ${S.recs.length + 1}` });
+  S.dirty = true; saveNow();
+  if (!quiet) toast("Recording saved. Tap ▶ next to the record button to play it back with your notes.", 3000);
+  updateRecList();
+}
+function updateRecList() { const b = $("#eRecList"); if (b) b.hidden = !S.recs.length; }
+function openRecList(anchor) {
+  togglePop("#eRecs", anchor, pop => {
+    pop.append(el("h3", { text: "Recordings" }));
+    const list = el("div", { class: "bm-list" });
+    if (!S.recs.length) list.append(el("p", { class: "help", text: "Tap the microphone to record a lecture. Every stroke you write while recording is linked to that moment." }));
+    S.recs.forEach((r, i) => {
+      const go = el("button", { class: "bm-go", onclick: () => { closePopovers(); playRec(r); } }, el("span", { html: "▶" }), el("span", { class: "bm-tx" }, el("strong", { text: r.name }), el("small", { text: `${new Date(r.start).toLocaleDateString(undefined, { day: "numeric", month: "short" })} · ${mmssLong(r.dur)}` })));
+      const more = iconBtn("more", "Recording options", { class: "ib sm dim" });
+      more.addEventListener("click", e => {
+        e.stopPropagation();
+        menu(more, [
+          { label: "Rename", icon: "edit", action: async () => { const v = await promptDialog({ title: "Rename recording", value: r.name }); if (v) { r.name = v; markDirty(); } } },
+          { label: "Save audio file", icon: "download", action: async () => { const rec2 = await db.get("blobs", r.blob); if (rec2) shareFiles([new File([rec2.data], safeName(r.name) + (rec2.type.includes("mp4") ? ".m4a" : ".webm"), { type: rec2.type })]); } },
+          "sep",
+          { label: "Delete", icon: "trash", danger: true, action: async () => { if (!(await confirmDialog({ title: "Delete this recording?", body: "The audio is removed. Your notes stay.", ok: "Delete", danger: true }))) return; if (replay && replay.r === r) closeReplay(); S.recs.splice(i, 1); for (const it of S.list) if (it.rec === r.id) { delete it.rec; delete it.rt; } markDirty(); updateRecList(); } }
+        ], { align: "right" });
+      });
+      list.append(el("div", { class: "bm-row" }, go, more));
+    });
+    pop.append(list);
+  });
+}
+async function playRec(r) {
+  closeReplay();
+  const b = await db.get("blobs", r.blob); if (!b) { toast("That audio is missing."); return; }
+  const url = URL.createObjectURL(new Blob([b.data], { type: b.type || "audio/mp4" })), audio = new Audio(url);
+  replay = { r, audio, url, t: 0, fade: true, raf: 0 };
+  const bar = $("#ePlayer"); bar.hidden = false;
+  const play = $("#plPlay"), rng = $("#plRange"), time = $("#plTime");
+  const durS = () => (isFinite(audio.duration) && audio.duration > 0 ? audio.duration : r.dur / 1000); // some browsers report no length for fresh recordings
+  const sync = () => { if (!replay) return; replay.t = audio.currentTime * 1000; rng.value = String(audio.currentTime / durS() * 1000); time.textContent = `${mmssLong(replay.t)} / ${mmssLong(durS() * 1000)}`; play.innerHTML = audio.paused ? "▶" : "❚❚"; if (replay.fade) invalidate(); };
+  const loop = () => { sync(); if (replay && !audio.paused) replay.raf = requestAnimationFrame(loop); };
+  audio.addEventListener("play", () => { cancelAnimationFrame(replay.raf); loop(); });
+  audio.addEventListener("pause", sync); audio.addEventListener("ended", sync); audio.addEventListener("loadedmetadata", sync);
+  play.onclick = () => { audio.paused ? audio.play() : audio.pause(); };
+  rng.oninput = () => { audio.currentTime = +rng.value / 1000 * durS(); sync(); };
+  $("#plBack").onclick = () => { audio.currentTime = Math.max(0, audio.currentTime - 10); sync(); };
+  $("#plFwd").onclick = () => { audio.currentTime = audio.currentTime + 10; sync(); };
+  $("#plFade").onclick = e => { replay.fade = !replay.fade; e.currentTarget.setAttribute("aria-pressed", String(replay.fade)); invalidate(); };
+  $("#plFade").setAttribute("aria-pressed", "true");
+  $("#plClose").onclick = closeReplay;
+  $("#plName").textContent = r.name;
+  sync(); audio.play().catch(() => {});
+  toast("Strokes light up as they were written. Tap any stroke with your finger to jump to that moment.", 3500);
+}
+function closeReplay() {
+  if (!replay) return;
+  cancelAnimationFrame(replay.raf); replay.audio.pause(); URL.revokeObjectURL(replay.url); replay = null;
+  $("#ePlayer").hidden = true; invalidate();
+}
+// strokes written later than the playback point are faded out
+const replayAlpha = it => (replay && replay.fade && it.rec === replay.r.id && it.rt > replay.t ? 0.13 : 1);
+// tapping a stroke during playback jumps the audio to when it was written
+function replaySeekAt(wx, wy) {
+  if (!replay) return false;
+  let hit = null;
+  for (const it of S.list) if (it.rec === replay.r.id && G.hitItem(it, wx, wy, 10 / S.cam.z, measure, pathFor)) hit = it;
+  if (!hit) return false;
+  replay.audio.currentTime = Math.max(0, hit.rt / 1000 - 1.5); if (replay.audio.paused) replay.audio.play().catch(() => {});
+  return true;
 }
 
 // ---------- search (typed text, math, sticky notes, PDF text, handwriting) ----------
@@ -3496,6 +3846,11 @@ function bindOnce() {
   $("#eMarksBtn").addEventListener("click", e => { e.stopPropagation(); openMarks(e.currentTarget); });
   $("#eBackView").addEventListener("click", goBack);
   $("#eTimerChip").addEventListener("click", e => { e.stopPropagation(); openTimer(e.currentTarget); });
+  $("#eRec").addEventListener("click", e => { e.stopPropagation(); toggleRecord(); });
+  $("#eRecList").addEventListener("click", e => { e.stopPropagation(); openRecList(e.currentTarget); });
+  $("#eRecs").addEventListener("pointerdown", e => e.stopPropagation());
+  $("#ePlayer").addEventListener("pointerdown", e => e.stopPropagation());
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && rec) stopRecord(true); });
   for (const id of ["#eMarks", "#eHist", "#eTimer", "#eSearch", "#cardBar"]) $(id).addEventListener("pointerdown", e => e.stopPropagation());
   $("#cbUse").addEventListener("click", () => finishCard(true));
   $("#cbSkip").addEventListener("click", () => finishCard(false));
@@ -3548,7 +3903,7 @@ export async function openFile(n, onClose) {
   S.activeLayer = S.layers[S.layers.length - 1].id;
   S.bg = Object.assign({ paper: prefs.paper, tone: prefs.tone === "light" ? "mist" : prefs.tone === "dark" ? "night" : prefs.tone }, content.bg || {});
   S.mathRes = new Map(); S.mathScope = new Map(); S.mathSig = "";
-  S.marks = Array.isArray(content.marks) ? content.marks : []; S.hw = Array.isArray(content.hw) ? content.hw : []; S.pdfText = content.pdfText || {};
+  S.marks = Array.isArray(content.marks) ? content.marks : []; S.hw = Array.isArray(content.hw) ? content.hw : []; S.recs = Array.isArray(content.recs) ? content.recs : []; S.pdfText = content.pdfText || {};
   viewHist.length = 0; lastSettled = null; cardDraft = null; updateBackBtn();
   layoutPages(true);
   for (const o of content.items || []) {
@@ -3563,6 +3918,7 @@ export async function openFile(n, onClose) {
   }
   recomputeMath(true);
   action = null; gesture = null; tap = null; inertia = null; touches.clear(); rulerG = null; // nothing left over from the last file
+  setTimeout(updateRecList, 0);
   $("#home").hidden = true; $("#editor").hidden = false; isOpen = true;
   document.body.classList.add("editing");
   buildBar(); renderOptions(); updateTitle(); updateUndo(); setSaveStatus("Saved");
@@ -3579,6 +3935,8 @@ export async function openFile(n, onClose) {
 export async function close() {
   if (!isOpen) return;
   commitText(); cancelAction(); closeMath(); closeGraphPanel(); closeMoreTools();
+  if (rec) await stopRecord(true);
+  closeReplay();
   clearTimeout(saveTimer); await saveNow(true);
   isOpen = false;
   await makeThumb();

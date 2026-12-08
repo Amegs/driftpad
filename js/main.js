@@ -1,4 +1,6 @@
 import * as db from "./db.js";
+import { applyTheme } from "./theme.js";
+applyTheme();
 import { initHome, showHome, openById } from "./home.js";
 
 async function boot() {

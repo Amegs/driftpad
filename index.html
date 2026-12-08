@@ -65,6 +65,8 @@
       <button id="eBack" class="ib" aria-label="Back to library" title="Library"><svg class="i" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
       <div class="etitle"><button id="eTitle" title="Rename">Untitled</button><small id="eSave">Saved</small></div>
       <button id="eTimerChip" class="tchip" hidden title="Focus timer"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="13" r="7.5"/><path d="M12 9v4l2.5 1.5M9.5 2.5h5"/></svg><span>25:00</span></button>
+      <button id="eRec" class="ib rec" aria-label="Record audio" title="Record the lecture"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg><span></span></button>
+      <button id="eRecList" class="ib" aria-label="Recordings" title="Recordings" hidden><svg class="i" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z"/></svg></button>
       <span class="psep"></span>
       <button id="eUndo" class="ib" aria-label="Undo" title="Undo (two-finger tap)"><svg class="i" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
       <button id="eRedo" class="ib" aria-label="Redo" title="Redo (three-finger tap)"><svg class="i" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
@@ -102,6 +104,15 @@
   <div id="eLayers" class="popover layers chrome" hidden></div>
   <div id="eMoreTools" class="popover moretools chrome" hidden></div>
   <div id="eMarks" class="popover marks chrome" hidden></div>
+  <div id="eRecs" class="popover marks chrome" hidden></div>
+  <div id="ePlayer" class="player chrome" hidden>
+    <button id="plPlay" class="ib" aria-label="Play or pause">▶</button>
+    <button id="plBack" class="ib sm" aria-label="Back 10 seconds">−10</button>
+    <div class="pl-mid"><div class="pl-top"><strong id="plName"></strong><span id="plTime"></span></div><input id="plRange" type="range" min="0" max="1000" value="0" aria-label="Position"></div>
+    <button id="plFwd" class="ib sm" aria-label="Forward 10 seconds">+10</button>
+    <button id="plFade" class="chipbtn" aria-pressed="true" title="Fade what wasn't written yet">Replay ink</button>
+    <button id="plClose" class="ib sm" aria-label="Close player"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
   <div id="eHist" class="popover hist chrome" hidden></div>
   <div id="eTimer" class="popover timerpop chrome" hidden></div>
   <div id="eSearch" class="popover searchpop chrome" hidden></div>

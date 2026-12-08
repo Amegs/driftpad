@@ -2,6 +2,7 @@
 // and systems, checks each step against the one above, fits curves and plots graphs
 // Runs fully offline on top of math.js
 import * as CAS from "./cas.js";
+import * as ENG from "./eng.js";
 const M = () => window.math;
 export const ready = () => !!window.math;
 export { CAS };
@@ -330,7 +331,17 @@ export function analyze(line) {
   if ((m = /^solve\s*(?:for\s+([a-zA-Z]\w*)\s*[:,]?)?\s*(.+)$/i.exec(s))) return { kind: "solve", s, v: m[1] || null, body: m[2] };
   if ((m = /^(simplify|expand|factor)\s*(.+)$/i.exec(s)) && !/^\(/.test(m[2])) return { kind: m[1].toLowerCase(), s, expr: m[2] };
   if ((m = /^(?:lim|limit)\s*_?\s*\(?\s*([a-zA-Z])\s*(?:->|→|to)\s*([^)\s]+)\s*\)?\s+(.+)$/.exec(s))) return { kind: "limit", s, v: m[1], at: m[2], expr: m[3] };
+  // engineering lines --> truth tables, base conversion, matrices, two's complement, bitwise
+  if ((m = /^(truth|kmap|logic)\s+(.+)$/i.exec(s))) return { kind: "logic", s, expr: m[2] };
+  if ((m = /^(.+?)\s+(?:to|in)\s+(bin|binary|hex|hexadecimal|oct|octal|dec|decimal)$/i.exec(s))) return { kind: "base", s, expr: m[1], to: m[2].toLowerCase() };
   const top = topCall(s);
+  if (top) {
+    const nm = top.name.toLowerCase(), numArg = x => /^\s*-?(0[bxo][0-9a-f]+|\d+)\s*$/i.test(x);
+    if (["rref", "inv", "inverse", "det", "eig", "eigen", "eigs", "eigenvalues"].includes(nm) && top.args.length === 1) return { kind: "matop", s, op: nm, arg: top.args[0] };
+    if (["bin", "hex", "oct", "dec"].includes(nm) && top.args.length === 1) return { kind: "base", s, expr: top.args[0], to: nm };
+    if (nm === "twos" && top.args.length >= 1) return { kind: "twos", s, arg: top.args[0], bits: top.args[1] };
+    if (["and", "or", "xor", "nand", "nor", "xnor", "not", "shl", "shr"].includes(nm) && top.args.every(numArg)) return { kind: "bits", s, op: nm, args: top.args };
+  }
   if (top && top.name === "integral" && top.args.length >= 2) {
     const [f, a2, a3, a4] = top.args;
     if (top.args.length === 2) return { kind: "integral", s, expr: f, v: a2.trim() };
@@ -432,6 +443,16 @@ export function evalBlock(lines, scope, opts = {}) {
           r = L.ok ? { show: `= ${fmtNum(L.value)}`, cls: "val", steps: L.steps, value: L.value } : { show: "the limit doesn't exist", cls: "note", steps: L.steps };
           prev = null; break;
         }
+        case "matop": {
+          const v = m.evaluate(a.arg, scope), op = a.op;
+          const R = op === "rref" ? ENG.rref(v) : op === "det" ? ENG.det(v) : op === "inv" || op === "inverse" ? ENG.inverse(v) : ENG.eigen(v);
+          r = { show: op === "det" ? `= ${fmtNum(R.value)}` : op.startsWith("eig") ? R.show : (R.ok ? "= " : "") + R.show, cls: R.ok ? "val" : "note", steps: R.steps, mat: R.value && Array.isArray(R.value) ? R.value : null };
+          prev = null; break;
+        }
+        case "base": { const R = ENG.convertBase(a.expr, a.to, scope); r = { show: R.show, cls: "val", steps: R.steps }; prev = null; break; }
+        case "twos": { const R = ENG.twos(a.arg, a.bits, scope); r = { show: R.show, cls: "val", steps: R.steps }; prev = null; break; }
+        case "bits": { const R = ENG.bitwise(a.op, a.args, scope); r = { show: R.show, cls: "val", steps: R.steps }; prev = null; break; }
+        case "logic": { const R = ENG.truthTable(a.expr); r = { show: R.show, tex: R.tex, cls: "val", steps: R.steps }; prev = null; break; }
         case "simplify": case "expand": case "factor": {
           const R = CAS.rewriteSteps(a.kind, a.expr, null, defs);
           r = { show: `= ${symShow(R.result)}`, tex: "=" + R.tex, cls: "val", steps: R.steps, sym: R.result }; prev = null; break;
